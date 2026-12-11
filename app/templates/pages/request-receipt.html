@@ -1,0 +1,22 @@
+<nav aria-label="Receipt navigation">
+  {% if g.user.role.value == 'student' and request.args.get('source') == 'list' %}
+  <a href="{{ url_for('portal.student_requests') }}">← My requests</a>
+  {% endif %}
+  <a href="{{ url_for('portal.detail', identity=order.id) }}">← Back to request</a>
+</nav>
+<section class="card" aria-labelledby="receipt-details">
+  <h2 id="receipt-details">Issuance receipt</h2>
+  {{ status(order) }}
+  <dl class="metadata">
+    <dt>Receipt reference</dt><dd>{{ receipt_reference }}</dd>
+    <dt>Request reference</dt><dd>{{ order.public_reference }}</dd>
+    <dt>Project title</dt><dd>{{ order.project_title }}</dd>
+    <dt>Purpose</dt><dd>{{ order.purpose }}</dd>
+    {% for label, value in [('Submitted', order.created_at), ('Ready', order.ready_at), ('Expires', order.expires_at), ('Collected', order.collected_at)] if value %}
+    <dt>{{ label }}</dt><dd>{{ timestamp(value, true) }}</dd>
+    {% endfor %}
+  </dl>
+  <h3>Issued items</h3>
+  {% include 'pages/request-items.html' %}
+  <p class="muted">This read-only receipt records the item details saved at checkout and the collection time.</p>
+</section>

@@ -1,0 +1,24 @@
+<section aria-labelledby="request-schematic-heading" class="request-schematic">
+  <h3 id="request-schematic-heading">Circuit schematic</h3>
+  {% if order.schematic_storage_key %}
+  {% set filename = order.schematic_original_filename %}
+  {% set preview_url = url_for('portal.request_schematic', request_id=order.id) %}
+  <div class="schematic-attachment">
+    <div class="schematic-file-info">
+      <span class="badge">{{ {'application/pdf': 'PDF', 'image/png': 'PNG', 'image/jpeg': 'JPEG', 'image/webp': 'WebP'}.get(order.schematic_mime_type, 'File') }}</span>
+      <strong>{{ filename }}</strong>
+    </div>
+    {% if order.schematic_mime_type in ('image/png', 'image/jpeg', 'image/webp') %}
+    <img class="schematic-image" src="{{ preview_url }}" alt="Circuit schematic: {{ filename }}" loading="lazy">
+    {% elif order.schematic_mime_type == 'application/pdf' %}
+    <p class="muted">Open the schematic to view all pages of the PDF.</p>
+    {% endif %}
+    <div class="schematic-actions">
+      <a class="button secondary-link" href="{{ preview_url }}">Open schematic</a>
+      <a class="button secondary-link" href="{{ url_for('portal.request_schematic', request_id=order.id, download=1) }}">Download schematic</a>
+    </div>
+  </div>
+  {% else %}
+  <p class="muted">No schematic attached.</p>
+  {% endif %}
+</section>

@@ -1,0 +1,13 @@
+{% macro error_summary(message, items=[]) -%}
+{% if message %}
+<div class="error-summary" role="alert" tabindex="-1" data-error-summary>
+  <h2>There is a problem</h2>
+  <p>{{ message }}</p>
+  {% if items %}<ul>{% for id, label in items %}<li><a href="#{{ id }}">{{ label }}</a></li>{% endfor %}</ul>{% endif %}
+</div>
+{% endif %}
+{%- endmacro %}
+
+{% macro field_error(id, message) -%}
+{% if message %}<p class="field-error" id="{{ id }}">{{ message }}</p>{% endif %}
+{%- endmacro %}

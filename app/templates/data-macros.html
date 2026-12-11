@@ -1,0 +1,7 @@
+{% macro badge(text, tone='neutral') -%}
+<span class="badge data-badge data-badge--{{ tone }}">{{ text }}</span>
+{%- endmacro %}
+
+{% macro scroll_hint(id) -%}
+<p id="{{ id }}" class="data-scroll-hint">Scroll sideways to see all columns.</p>
+{%- endmacro %}

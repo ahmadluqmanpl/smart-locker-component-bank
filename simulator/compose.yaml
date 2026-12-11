@@ -1,0 +1,39 @@
+name: component-bank-phase4-simulator
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: phase4_simulator
+      POSTGRES_PASSWORD: simulator-only
+    tmpfs: [/var/lib/postgresql/data]
+    healthcheck:
+      test: [CMD, pg_isready, -U, postgres, -d, phase4_simulator]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+  mailpit:
+    image: axllent/mailpit
+  web:
+    build: ..
+    environment:
+      DATABASE_URL: postgresql+psycopg://postgres:simulator-only@db/phase4_simulator
+      ENABLE_DEMO_SEED: 'true'
+      AUTH_RATE_LIMIT: 100/minute
+      DEMO_PASSWORD: local-simulator-only
+      ESP32_API_KEY: simulator-device-only
+      COMMISSIONED_LOCKERS: L01,L02,L03,L04
+      ESP32_RATE_LIMIT: '1000'
+      SCHEDULER_ENABLED: 'false'
+      SCHEMATIC_UPLOAD_DIR: /tmp/simulator-schematics
+    depends_on:
+      db:
+        condition: service_healthy
+      mailpit:
+        condition: service_started
+    command: [sh, -ec, 'python -m alembic upgrade head && python seed.py && exec gunicorn --bind 127.0.0.1:5000 --threads 4 wsgi:app']
+    volumes: [../reports:/app/reports]
+    healthcheck:
+      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://localhost:5000/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 40

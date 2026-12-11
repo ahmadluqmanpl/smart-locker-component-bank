@@ -1,0 +1,57 @@
+{% from 'macros.html' import status, timestamp with context %}
+{% set state = order.status.value %}
+{% set stage = {
+    'PENDING_APPROVAL': 1, 'APPROVED_PENDING_PACKING': 2, 'LOADING_IN_PROGRESS': 3,
+    'READY_FOR_COLLECTION': 4, 'COLLECTED': 5, 'REJECTED': 1, 'EXPIRED_UNCLAIMED': 4
+}[state] %}
+<div data-request-live data-version="{{ live_version }}">
+  <section class="card" aria-labelledby="request-progress">
+    <h2 id="request-progress">Request progress</h2>
+    {{ status(order) }}
+    <ol class="progress" aria-label="Request milestones">
+      {% for label in ['Requested', 'Approved', 'Loading to Locker', 'Ready for Pickup', 'Collected'] %}
+      <li class="{{ 'reached' if loop.index <= stage }}"{% if loop.index == stage and state not in ['REJECTED', 'EXPIRED_UNCLAIMED'] %} aria-current="step"{% endif %}>{{ label }}</li>
+      {% endfor %}
+    </ol>
+    {% if order.decided_at or order.loading_at or order.ready_at or order.expires_at or order.collected_at or locker %}
+    <dl class="metadata">
+      {% if locker %}<dt>Locker</dt><dd>{{ locker.code }}</dd>{% endif %}
+      {% for label, value in [('Decided', order.decided_at), ('Loading started', order.loading_at), ('Ready', order.ready_at)] if value %}
+      <dt>{{ label }}</dt><dd>{{ timestamp(value) }}</dd>
+      {% endfor %}
+      {% if order.expires_at %}<dt>Pickup deadline (Malaysia time, UTC+8)</dt><dd>{{ timestamp(order.expires_at) }}</dd>{% endif %}
+      {% if order.collected_at %}<dt>Collected</dt><dd>{{ timestamp(order.collected_at) }}</dd>{% endif %}
+    </dl>
+    {% endif %}
+    {% if state == 'LOADING_IN_PROGRESS' %}<p>Staff are loading the items. Pickup is not available until the request is marked Ready for Pickup.</p>{% endif %}
+    {% if state == 'READY_FOR_COLLECTION' %}<p>The pickup window is 24 hours from the time the request became ready. Collect the items by the deadline shown above.</p>{% endif %}
+    {% if state == 'READY_FOR_COLLECTION' and expiry and g.user.role.value == 'student' %}
+    <p><time data-request-expiry datetime="{{ expiry.isoformat() }}">{% if remaining_minutes %}{% if remaining_minutes >= 60 %}{{ remaining_minutes // 60 }} h {% endif %}{{ remaining_minutes % 60 }} min remaining{% else %}Pickup deadline passed{% endif %}</time>.</p>
+    <p data-pickup-instructions{% if not locker or not remaining_minutes %} hidden{% endif %}>
+      {% if g.user.rfid_uid %}
+      Tap your registered RFID card at the locker bank, then collect your items from locker <strong>{{ locker.code if locker else '' }}</strong> and close the door to complete pickup.
+      {% else %}
+      <a href="{{ url_for('portal.student_rfid') }}">Register your RFID card</a> before pickup. Then tap it at the locker bank, collect your items from locker <strong>{{ locker.code if locker else '' }}</strong>, and close the door.
+      {% endif %}
+    </p>
+    {% endif %}
+    {% if state == 'EXPIRED_UNCLAIMED' %}
+    <p>The pickup window has expired and this request can no longer be collected.{% if g.user.role.value == 'student' %} Contact Component Bank staff if you still need the items.{% endif %}</p>
+    {% endif %}
+    {% if state not in ['REJECTED', 'EXPIRED_UNCLAIMED'] and order.items|selectattr('snapshot_item_type.value', 'equalto', 'borrow_only')|list %}
+    <p><strong>Borrow-only items:</strong> Return items marked Borrow Only directly to Component Bank staff, not to the pickup locker. Staff will record the return.</p>
+    {% endif %}
+    {% if order.rejection_reason %}<p><strong>Rejection reason:</strong> {{ order.rejection_reason }}</p>{% endif %}
+    {% if state == 'COLLECTED' and g.user.role.value != 'lecturer' %}
+    <a class="button" href="{{ url_for('portal.receipt', identity=order.id) }}">View digital receipt</a>
+    {% endif %}
+  </section>
+  <section class="card" aria-labelledby="request-history">
+    <h2 id="request-history">Status history</h2>
+    {% if history %}<ol>
+      {% for event in history %}
+      <li>{{ timestamp(event.created_at) }} — {{ {'CHECKOUT': 'Request submitted', 'APPROVED_PENDING_PACKING': 'Approved for packing', 'REJECTED': 'Rejected', 'ASSIGN_LOCKER': 'Locker assigned', 'LOAD_CLOSED': 'Ready for pickup', 'COLLECT_CLOSED': 'Collected', 'REQUEST_EXPIRED': 'Collection expired', 'EXPIRED_RECOVERED': 'Unclaimed items recovered'}.get(event.action, event.action|replace('_',' ')|replace('.',' ')|capitalize) }}</li>
+      {% endfor %}
+    </ol>{% else %}<p>No status history yet.</p>{% endif %}
+  </section>
+</div>

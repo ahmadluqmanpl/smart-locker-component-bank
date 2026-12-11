@@ -1,0 +1,13 @@
+<p><a href="{{ back_to_inventory }}">Back to inventory</a></p>
+<p>Exact columns: {{ fields|join(',') }}. UTF-8 CSV; true/false active flags. Existing stock is replaced only after reservation checks; all rows apply atomically.</p>
+<form method="post">{{ csrf() }}<label>CSV<textarea name="csv" rows="14" required>{{ request.form.get('csv','') }}</textarea></label>
+<button name="action" value="preview">Validate / preview</button>{% if rows %}<button name="action" value="apply">Apply this preview</button>{% endif %} <a href="{{ back_to_inventory }}">Cancel</a></form>
+{% if rows %}
+{% from 'data-macros.html' import badge, scroll_hint %}
+<h2 id="inventory-import-preview">{{ rows|length }} validated rows</h2>
+{{ scroll_hint('inventory-import-scroll') }}
+<div class="table data-table data-table--import" role="region" aria-labelledby="inventory-import-preview" aria-describedby="inventory-import-scroll" tabindex="0"><table>
+<thead><tr><th scope="col">Action</th>{% for field in fields %}<th scope="col">{{ {'sku':'SKU', 'physical_stock':'Total stock', 'is_active':'Active'}.get(field, field|replace('_', ' ')|capitalize) }}</th>{% endfor %}</tr></thead>
+<tbody>{% for row in rows %}<tr><td>{{ badge('Update', 'warning') if row.sku in existing_skus else badge('Add', 'success') }}</td>{% for field in fields %}{% if field == 'sku' %}<th scope="row">{{ row[field] }}</th>{% else %}<td>{{ row[field] }}</td>{% endif %}{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>
+{% endif %}

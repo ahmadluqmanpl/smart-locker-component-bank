@@ -1,0 +1,1 @@
+{% extends 'email/_message.html' %}{% block message %}<p>Verify your email using this single-use expiring link:</p><p><a href="{{ payload.url }}">Verify account</a></p><p>If you did not register, ignore this email.</p>{% endblock %}

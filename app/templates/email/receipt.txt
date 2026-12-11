@@ -1,0 +1,1 @@
+{% extends 'email/_message.txt' %}{% block message %}Collection completed. Your immutable digital receipt is available in your portal. Borrow-only equipment remains on loan until staff confirm its return.{% endblock %}

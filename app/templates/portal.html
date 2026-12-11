@@ -1,0 +1,15 @@
+{% extends 'base.html' %}
+{% from 'macros.html' import csrf, input, status, timestamp with context %}
+{% block page_assets %}
+{% if view == 'student_rfid' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='student-rfid.css') }}">
+<script defer src="{{ url_for('static', filename='student-rfid.js') }}"></script>
+{% elif view == 'cart' %}
+<script defer src="{{ url_for('static', filename='student-cart.js') }}"></script>
+{% endif %}
+{% endblock %}
+{% block content %}
+{% set pages = {'landing':'landing','catalogue':'catalogue','cart':'student-cart','student_rfid':'student-rfid','login':'auth','register':'auth','resend':'auth','verify':'auth','forgot':'password','reset':'password','password':'password','error':'error','requests':'requests','detail':'request-detail','receipt':'request-receipt','staff':'staff','component':'component','import':'import','accounts':'accounts'} %}
+{% include 'pages/' ~ pages[view] ~ '.html' %}
+{% include 'pages/pagination.html' %}
+{% endblock %}

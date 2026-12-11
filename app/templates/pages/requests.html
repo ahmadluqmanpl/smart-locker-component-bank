@@ -1,0 +1,35 @@
+{% from 'data-macros.html' import scroll_hint %}
+{% set lecturer_view = counterpart == 'Student' %}
+{% if lecturer_view %}
+<nav class="data-tabs" aria-label="Request filters">
+  <a href="{{ url_for('portal.lecturer', pending=1) }}"{% if pending_only %} aria-current="page"{% endif %}>Pending approvals</a>
+  <a href="{{ url_for('portal.lecturer') }}"{% if not pending_only %} aria-current="page"{% endif %}>All requests</a>
+</nav>
+{% endif %}
+{% if rows %}
+{{ scroll_hint('requests-scroll') }}
+<div class="table request-table data-table {{ 'data-table--lecturer-requests' if lecturer_view else 'data-table--student-requests' }}" role="region" aria-label="{{ title }}" aria-describedby="requests-scroll" tabindex="0">
+  <table>
+    <thead><tr><th scope="col">Reference</th><th scope="col">Project</th><th scope="col">{{ counterpart }}</th><th scope="col">Status</th><th scope="col">Created</th>{% if not lecturer_view %}<th scope="col">Receipt</th>{% endif %}</tr></thead>
+    <tbody>
+    {% for row in rows %}
+    {% set order = row[0] %}
+    {% set detail_url = url_for('portal.detail', identity=order.id, pending=1) if pending_only else url_for('portal.detail', identity=order.id) %}
+    <tr>
+      <th scope="row"><div>{{ order.public_reference }}</div><a href="{{ detail_url }}" aria-label="View details for {{ order.public_reference }}">View details</a></th>
+      <td>{{ order.project_title }}</td>
+      <td>{{ row.full_name }}{% if lecturer_view %}<div><small>Matric ID: {{ row.institutional_id }}</small></div>{% endif %}</td>
+      <td>{{ status(order) }}</td><td>{{ timestamp(order.created_at) }}</td>
+      {% if not lecturer_view %}<td>{% if order.status.value == 'COLLECTED' %}<a href="{{ url_for('portal.receipt', identity=order.id, source='list') }}" aria-label="Receipt for {{ order.public_reference }}">View receipt</a>{% else %}—{% endif %}</td>{% endif %}
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}
+<div class="data-empty">
+  {% if pending_only %}<p>No requests are waiting for your approval.</p>
+  {% elif lecturer_view %}<p>No requests have been assigned to you.</p>
+  {% else %}<p>You haven’t submitted any requests yet.</p><a class="button" href="{{ url_for('portal.catalogue') }}">Browse catalogue</a>{% endif %}
+</div>
+{% endif %}

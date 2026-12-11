@@ -1,0 +1,79 @@
+.rfid-layout {
+  display:grid;
+  gap:16px;
+  align-items:start;
+  max-width:68rem;
+}
+.rfid-card {min-width:0;margin:0}
+.rfid-card h2 {margin-top:0}
+.rfid-details {
+  display:grid;
+  grid-template-columns:repeat(auto-fit,minmax(min(100%,9rem),1fr));
+  gap:8px;
+  margin:0 0 16px;
+}
+.rfid-detail {
+  min-width:0;
+  padding:12px;
+  background:var(--subtle);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+}
+.rfid-details dt {color:var(--muted);font-size:.875rem;margin-bottom:4px}
+.rfid-details dd {margin:0;font-weight:700}
+.rfid-session {
+  display:grid;
+  gap:8px;
+  justify-items:start;
+  padding:16px;
+  border-inline-start:4px solid var(--primary);
+  background:var(--subtle);
+  border-radius:var(--radius);
+}
+.rfid-session[data-tone=success] {border-inline-start-color:var(--success)}
+.rfid-session[data-tone=warning] {border-inline-start-color:var(--warning)}
+.rfid-session p {margin:0}
+.rfid-message {font-weight:650}
+[data-rfid-countdown] {
+  padding:4px 8px;
+  background:var(--surface);
+  color:var(--foreground);
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+  font-size:.875rem;
+  font-weight:700;
+  font-variant-numeric:tabular-nums;
+}
+.rfid-feedback {margin:8px 0 0;padding:8px 12px;border:1px solid var(--border);border-radius:var(--radius)}
+.rfid-feedback:empty {margin:0;padding:0;border:0}
+.rfid-actions {display:flex;flex-wrap:wrap;gap:8px;margin-top:16px}
+.rfid-start-hint {margin:8px 0 0;font-size:.875rem}
+.rfid-steps {list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.rfid-steps li {
+  display:grid;
+  grid-template-columns:2rem minmax(0,1fr);
+  gap:12px;
+  align-items:start;
+  padding:12px;
+  border:1px solid var(--border);
+  border-radius:var(--radius);
+}
+.rfid-steps p {margin:4px 0 0}
+.rfid-step-number {
+  display:grid;
+  place-items:center;
+  min-height:2rem;
+  background:var(--subtle);
+  border-radius:50%;
+  font-weight:700;
+}
+.rfid-steps [aria-current=step] {border-color:var(--primary);background:var(--subtle)}
+.rfid-steps [aria-current=step] .rfid-step-number {background:var(--primary);color:var(--on-primary)}
+.rfid-guide nav {margin-bottom:0}
+.rfid-guide nav a {display:inline-flex;align-items:center;min-height:44px}
+@media(min-width:780px) {
+  .rfid-layout {grid-template-columns:minmax(0,3fr) minmax(0,2fr)}
+}
+@media(max-width:520px) {
+  .rfid-actions button {width:100%}
+}

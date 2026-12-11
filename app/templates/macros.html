@@ -1,0 +1,7 @@
+{% macro timestamp(value,receipt=false) %}{% if receipt %}{{ value|localtime }}{% else %}<time title="{{ (value|localtime).split(' / ')[-1] }}">{{ value|malaysia_time }}</time>{% endif %}{% endmacro %}
+{% macro status(order) %}
+{% set labels={'PENDING_APPROVAL':'Pending Approval','APPROVED_PENDING_PACKING':'Approved (Packing)','LOADING_IN_PROGRESS':'Loading to Locker','READY_FOR_COLLECTION':'Ready for Pickup','COLLECTED':'Collected','REJECTED':'Rejected','EXPIRED_UNCLAIMED':'Expired'} %}
+<span class="badge status" data-status="{{ order.status.value }}">{{ labels[order.status.value] }}</span>
+{% endmacro %}
+{% macro csrf() %}<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">{% endmacro %}
+{% macro input(name,label,type='text',value='',required=true) %}<label>{{ label }}<input name="{{ name }}" type="{{ type }}" value="{{ value }}" {% if required %}required{% endif %}></label>{% endmacro %}

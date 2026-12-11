@@ -1,0 +1,64 @@
+{% from 'branding.html' import branding %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="csrf-token" content="{{ csrf_token() }}">
+  <title>{{ title }} · FTKEK</title>
+  <script>try{const saved=localStorage.getItem('theme');if(saved==='dark'||saved==='light')document.documentElement.dataset.theme=saved}catch{}</script>
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal-data.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal-workflows.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', filename='portal-live.css') }}">
+  <script defer src="{{ url_for('static', filename='portal.js') }}"></script>
+  {% block page_assets %}{% endblock %}
+</head>
+<body class="{{ 'authenticated' if g.user else 'guest' }}">
+<a class="skip" href="#main">Skip to content</a>
+{% macro link(path,label,count=none,count_url=none,count_label=none) %}
+<a href="{{ path }}" {% if request.full_path.rstrip('?') == path %}aria-current="page"{% endif %}>{{ label }}{% if count is not none %}<span class="badge nav-count"><span {% if count_url %}data-count-url="{{ count_url }}"{% endif %}>{{ count }}</span><span class="sr-only"> {{ count_label }}</span></span>{% endif %}</a>
+{% endmacro %}
+{% set is_student = g.user and g.user.role.value == 'student' %}
+{% if is_student %}{% set cart_count = session.get('cart',{}).values()|sum %}{% endif %}
+<header class="topbar">
+  <a class="brand" href="/">{% if g.user and logos.ftkek %}<img src="{{ url_for('static',filename=logos.ftkek) }}" alt="FTKEK">{% endif %}Component Bank</a>
+  <div class="header-controls">
+    {% if is_student %}
+    <a class="header-action header-cart" href="/student/cart" aria-label="Cart, {{ cart_count }} {{ 'item' if cart_count == 1 else 'items' }}" {% if request.path == '/student/cart' %}aria-current="page"{% endif %}>
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h3l3 12h10l3-8H6"/><circle cx="9" cy="20" r="1"/><circle cx="18" cy="20" r="1"/></svg>
+      <span class="badge header-cart-count" data-header-cart-count aria-hidden="true">{{ '99+' if cart_count > 99 else cart_count }}</span>
+    </a>
+    {% endif %}
+    <button type="button" class="header-action" id="theme-toggle" aria-label="Dark theme" aria-pressed="false" title="Switch to dark theme" hidden>
+      <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="theme-moon" d="M20.9 13.4A9 9 0 0 1 10.6 3.1a9 9 0 1 0 10.3 10.3Z"/><g class="theme-sun"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.4 1.4m11.2 11.2L19 19M5 19l1.4-1.4M17.6 6.4 19 5"/></g></svg>
+    </button>
+    {% if g.user %}<button class="header-action mobile-menu" type="button" data-open="navigation" aria-label="Open menu" aria-expanded="false" aria-controls="navigation" hidden><svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path class="menu-bars" d="M4 6h16M4 12h16M4 18h16"/><path class="menu-close" d="m6 6 12 12M18 6 6 18"/></svg></button>{% endif %}
+  </div>
+  {% if g.user %}
+  <div id="navigation">
+    <nav aria-label="Main navigation">
+    {% if g.user.role.value == 'student' %}
+      {{ link('/catalogue','Catalogue') }}
+      <a href="/student/cart" {% if request.path == '/student/cart' %}aria-current="page"{% endif %}>Cart <span class="badge nav-count"><span data-cart-count>{{ session.get('cart',{}).values()|sum }}</span><span class="sr-only"> items in cart</span></span></a>
+      {{ link('/student/requests','My Requests') }}{{ link(url_for('portal.student_rfid'),'RFID Card') }}
+    {% elif g.user.role.value == 'lecturer' %}
+      {{ link('/lecturer?pending=1','Pending Approvals',pending_count,url_for('portal.lecturer_pending_count'),'requests pending approval') }}{{ link('/lecturer','All Requests') }}
+    {% else %}
+      {{ link('/staff?tab=packing','Packing Queue',packing_count,count_label='requests pending packing') }}{{ link('/staff?tab=lockers','Lockers') }}{{ link('/staff?tab=inventory','Inventory') }}{{ link('/staff?tab=loans','Loans') }}{{ link('/staff/accounts','Accounts') }}
+    {% endif %}
+    </nav>
+    <div class="identity"><span class="user-chip" title="{{ g.user.full_name }}">{{ g.user.full_name }}</span>{{ link('/account/password','Account') }}<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Logout</button></form></div>
+  </div>
+  {% endif %}
+</header>
+<main id="main" tabindex="-1">
+  {% if not g.user %}<div class="auth-banner">{{ branding(logos) }}</div>{% endif %}
+  <div class="page-heading"><h1>{{ title }}</h1></div>
+  {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
+  {% block content %}{% endblock %}
+  <footer>FTKEK Smart Locker Component Bank, Universiti Teknikal Malaysia Melaka</footer>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

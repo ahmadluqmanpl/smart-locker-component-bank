@@ -1,0 +1,10 @@
+<div class="table request-table" role="region" aria-label="{{ 'Issued items' if view == 'receipt' else 'Requested items' }}" tabindex="0">
+  <table>
+    <thead><tr><th scope="col">SKU</th><th scope="col">Component</th><th scope="col">Full specification</th><th scope="col">Type</th><th scope="col">Quantity</th></tr></thead>
+    <tbody>
+    {% for item in order.items|sort(attribute='id') %}
+      <tr><td><small>{{ item.snapshot_sku }}</small></td><th scope="row">{{ item.snapshot_name }}</th><td>{{ item.snapshot_specification }}</td><td>{{ item.snapshot_item_type.value|replace('_',' ')|title }}</td><td>{{ item.quantity }}</td></tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>

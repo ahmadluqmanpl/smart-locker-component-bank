@@ -1,0 +1,1 @@
+{% extends 'email/_message.txt' %}{% block message %}A student request is awaiting your review. Sign in to review specifications, quantities and project purpose.{% endblock %}

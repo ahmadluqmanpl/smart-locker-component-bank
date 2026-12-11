@@ -1,0 +1,140 @@
+{% macro reset_form(action, visible=true) %}
+<form method="post"{% if action %} action="{{ action }}"{% endif %} data-bay-reset data-confirm="Confirm the bay is secured and any packed contents have been reconciled. Unassign this bay and keep stock reserved for the request?"{% if not visible %} hidden{% endif %}>
+  {{ csrf() }}<button>Reset / Unassign Bay</button>
+</form>
+{% endmacro %}
+{% from 'data-macros.html' import badge, scroll_hint %}
+<section class="staff-work">
+<nav class="staff-metrics data-kpis" aria-label="Operations summary">
+{% set occupied = lockers|selectattr('state','in',['OCCUPIED','OCCUPIED_EXPIRED'])|list|length %}
+{% for target,label,count in [('packing','Pending Packing',packing_count),('lockers','Occupied / Expired Lockers',occupied),('inventory&low=1','Low Stock Alerts',low_count),('loans','Active Borrow Loans',loan_count)] %}
+  <a href="?tab={{ target }}"{% if tab == target or (target == 'inventory&low=1' and tab == 'inventory' and inventory.get('low')) %} aria-current="page"{% endif %}><strong>{{ count }}</strong> <span>{{ label }}</span></a>
+{% endfor %}</nav>
+{% if tab == 'packing' %}
+<h2 id="packing">Packing Queue</h2>
+{% if packing %}
+<div class="data-records">
+{% for order, assignment, locker in packing %}
+<article class="data-record" aria-labelledby="packing-order-{{ order.id }}">
+  <header class="data-record-heading">
+    <h3 id="packing-order-{{ order.id }}"><a class="data-link" href="{{ url_for('portal.detail', identity=order.id) }}">{{ order.public_reference }}</a></h3>
+    {{ status(order) }}
+  </header>
+  {% if assignment %}
+  <p><strong>Assigned bay: {{ locker.code }}.</strong> {% if locker.code not in commissioned_codes %}This bay is not commissioned. Reconcile the existing assignment before packing.{% elif assignment.assigned_staff_id == g.user.id %}Tap your staff RFID card at the locker to start loading.{% else %}The assigned staff member must tap their RFID card to start loading.{% endif %}</p>
+  {% if locker.state.value == 'RESERVED_FOR_LOADING' and locker.door_state.value == 'CLOSED' %}{{ reset_form(url_for('portal.reset_bay', identity=assignment.id)) }}{% endif %}
+  {% elif available_lockers %}
+  <form class="staff-inline" method="post" action="{{ url_for('portal.assign_route', identity=order.id) }}">{{ csrf() }}<select name="locker_id" aria-label="Available locker" required>{% for bay in available_lockers %}<option value="{{ bay.id }}">{{ bay.code }}</option>{% endfor %}</select><button>Assign locker to me for packing</button></form>
+  {% else %}
+  <button type="button" disabled>No lockers available to assign</button>
+  {% endif %}
+</article>
+{% endfor %}
+</div>
+{% else %}<p class="data-empty">No requests awaiting packing.</p>{% endif %}
+{% elif tab == 'lockers' %}
+{% set lockers_page = url_for('portal.staff', tab='lockers') %}
+<div data-lockers-url="{{ url_for('portal.locker_status') }}">
+<section aria-labelledby="lockers">
+<header class="staff-bar locker-header">
+  <div>
+    <h2 id="lockers">Live Lockers</h2>
+    <div class="locker-device" aria-live="polite">
+      <span class="badge {{ 'success' if device.online else 'muted' }}" data-esp32-status>ESP32 {{ device.status }}</span>
+      <span class="badge warning" data-esp32-fault{% if not device.fault %} hidden{% endif %}>Controller inspection fault</span>
+      <span class="badge warning" data-esp32-halted{% if not device.halted %} hidden{% endif %}>Controller halted</span>
+    </div>
+    <small data-esp32-seen>{{ device.last_seen }}</small>
+  </div>
+  <a href="{{ lockers_page }}" class="button" data-locker-refresh>Refresh locker status</a>
+</header>
+<div role="status" class="warning locker-notice" data-locker-poll-error></div>
+<div class="grid locker-grid">{% for locker in lockers %}
+  <article class="card" data-locker-code="{{ locker.code }}" tabindex="-1" aria-labelledby="locker-bay-{{ locker.code }}">
+    <div class="locker-card-heading"><h3 id="locker-bay-{{ locker.code }}">Bay {{ locker.code }}</h3> <span class="badge" data-locker-state>{{ locker.state_label }}</span></div>
+    <span class="badge muted" data-locker-uncommissioned{% if locker.commissioned or locker.state == 'AVAILABLE' %} hidden{% endif %}>Not commissioned</span>
+    <p class="locker-readings"><span data-locker-door>{{ locker.door_label }}</span><span>Lock: <strong data-locker-lock>{{ locker.lock_label }}</strong></span></p>
+    <p class="badge warning" data-locker-inspection{% if not locker.inspection_fault %} hidden{% endif %}>Bay inspection fault</p>
+    <div role="status"><p class="badge warning" data-locker-weight-warning{% if not locker.weight_warning %} hidden{% endif %}>{{ locker.code }}: Weight warning</p></div>
+    {{ reset_form(locker.reset_url, locker.reset_url is not none) }}
+    <form method="post"{% if locker.clear_url %} action="{{ locker.clear_url }}"{% endif %} data-bay-clear data-confirm="Confirm you have physically inspected and secured this bay. Clear the server inspection fault?"{% if not locker.clear_url %} hidden{% endif %}>
+      {{ csrf() }}<button>Clear Fault</button>
+      <small>Clears the server fault only, once the controller reports clean.</small>
+    </form>
+    <form method="post"{% if locker.controller_clear_url %} action="{{ locker.controller_clear_url }}"{% endif %} data-controller-clear data-confirm="Confirm you have physically inspected and secured this bay. Request a one-time controller fault clearance?"{% if not locker.controller_clear_url %} hidden{% endif %}>
+      {{ csrf() }}<button>Request Controller Fault Clearance</button>
+      <small>Does not unlock the bay or discard journal records.</small>
+    </form>
+    <p class="badge warning" data-controller-clear-pending{% if not locker.controller_clear_pending %} hidden{% endif %}>Awaiting controller clearance</p>
+  </article>
+{% endfor %}</div>
+</section>
+<section aria-labelledby="locker-recovery">
+<h2 id="locker-recovery">Expired locker recovery</h2>
+{% if recoveries %}
+<p>Start recovery, then scan your staff card at the locker, remove the contents, and close the door. Confirm contents recovered here after the locker reports a completed door cycle.</p>
+<div class="locker-recovery-notice">
+  <p id="locker-recovery-message" class="warning" role="status" data-locker-recovery-message></p>
+  <a href="{{ lockers_page }}" class="button secondary-link" aria-describedby="locker-recovery-message" data-locker-reload hidden>Reload lockers page</a>
+</div>
+{% endif %}
+{% for order, assignment, locker in recoveries %}
+<form class="staff-bar" method="post" data-locker-recovery-form action="{{ url_for('portal.clearance', identity=order.id) }}">{{ csrf() }}<a href="{{ url_for('portal.detail', identity=order.id, source='lockers') }}">{{ order.public_reference }}</a><strong>Bay {{ locker.code }}</strong>{{ status(order) }}
+{% if assignment.clearance_confirmed_at %}
+<button{% if assignment.assigned_staff_id != g.user.id or locker.door_state.value != 'CLOSED' %} disabled{% endif %}>Confirm contents recovered</button>
+{% if assignment.assigned_staff_id != g.user.id %}<span>The assigned staff member must confirm recovery.</span>{% elif locker.door_state.value != 'CLOSED' %}<span>The locker must report a closed door before confirmation.</span>{% endif %}
+{% else %}
+<button>Start recovery</button>
+{% endif %}
+</form>
+{% else %}<p>No expired lockers awaiting recovery.</p>{% endfor %}
+</section>
+</div>
+{% elif tab == 'inventory' %}
+<h2 id="inventory">Inventory</h2>
+<div class="staff-bar data-toolbar">
+  <form class="staff-inline" method="get"><input type="hidden" name="tab" value="inventory"><input type="search" aria-label="Search inventory" placeholder="Search inventory" name="q" value="{{ inventory.get('q','') }}" maxlength="200"><label class="data-check"><input type="checkbox" name="low" value="1" {% if inventory.get('low') %}checked{% endif %}> Low stock</label><button>Filter</button></form>
+  <nav class="data-tabs" aria-label="Inventory tools"><a href="{{ url_for('portal.component_edit', **inventory) }}">+ Add Component</a><a href="{{ url_for('portal.csv_import', **inventory) }}">Import CSV</a><a href="{{ url_for('portal.csv_export', kind='inventory') }}">Export Inventory CSV</a><a href="{{ url_for('portal.csv_export', kind='transactions') }}">Export Transactions CSV</a></nav>
+</div>
+{% if pagination.items %}
+{{ scroll_hint('inventory-scroll') }}
+<div class="table data-table data-table--inventory" role="region" aria-labelledby="inventory" aria-describedby="inventory-scroll" tabindex="0">
+  <table>
+    <thead><tr><th scope="col">Component &amp; Specification</th><th scope="col">Stock</th><th scope="col">Stock adjustment</th></tr></thead>
+    <tbody>
+    {% for c in pagination.items %}
+    <tr>
+      <th scope="row"><strong>{{ c.name }}</strong>{% if not c.is_active %} {{ badge('(inactive)') }}{% endif %}<small>{{ c.specification }} · {{ c.sku }}</small></th>
+      <td>
+        <div class="data-badge-group">{% for label,count in [('Available',c.available_stock),('Total',c.physical_stock),('Reserved',c.reserved_stock)] %}{{ badge(label ~ ' ' ~ count) }}{% endfor %}</div>
+        {% if c.is_active and c.available_stock <= c.low_stock_threshold %}<div class="data-badge-group">{{ badge('Out of stock' if not c.available_stock else 'Low stock', 'danger' if not c.available_stock else 'warning') }}</div>{% endif %}
+      </td>
+      <td><form method="post" class="staff-inline adjustment" action="{{ url_for('portal.adjust', identity=c.id, **inventory) }}">{{ csrf() }}<input type="number" name="delta" aria-label="Stock change (positive or negative) for {{ c.name }}" placeholder="+ / − units" required><input name="reason" aria-label="Reason for adjustment to {{ c.name }}" placeholder="Reason" required><button aria-label="Adjust stock for {{ c.name }}">Adjust</button><a class="data-link" href="{{ url_for('portal.component_edit', identity=c.id, **inventory) }}" aria-label="Edit {{ c.name }}">Edit</a></form></td>
+    </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% else %}<p class="data-empty">No matching components.</p>{% endif %}
+{% else %}
+<h2 id="loans">Outstanding borrow-only loans</h2>
+{% if loans %}
+<div class="data-records">
+{% for loan, borrower, item, order in loans %}
+<form method="post" class="data-record" action="{{ url_for('portal.loan_return', identity=loan.id) }}" aria-labelledby="loan-{{ loan.id }}">{{ csrf() }}
+  <header class="data-record-heading">
+    <h3 id="loan-{{ loan.id }}">{{ item.snapshot_name }} <small>· Loan {{ loan.id }}</small></h3>
+    {{ badge(loan.outstanding_quantity ~ ' outstanding', 'warning') }}
+  </header>
+  <p>{{ borrower.full_name }} · {{ borrower.institutional_id }}<br>Request <a class="data-link" href="{{ url_for('portal.detail', identity=order.id) }}">{{ order.public_reference }}</a></p>
+  <div class="data-loan-fields">
+    <div><label>Returned quantity<input name="quantity" type="number" min="1" max="{{ loan.outstanding_quantity }}" value="1" required aria-describedby="loan-range-{{ loan.id }}"></label><small id="loan-range-{{ loan.id }}">{{ loan.outstanding_quantity }} outstanding. Enter {{ '1' if loan.outstanding_quantity == 1 else '1–' ~ loan.outstanding_quantity }}.</small></div>
+    {{ input('note','Condition note',required=false) }}
+    <button>Confirm physical return</button>
+  </div>
+</form>
+{% endfor %}
+</div>
+{% else %}<p class="data-empty">No outstanding loans.</p>{% endif %}
+{% endif %}
+</section>

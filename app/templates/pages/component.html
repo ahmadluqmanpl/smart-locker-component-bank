@@ -1,0 +1,9 @@
+<p><a href="{{ back_to_inventory }}">Back to inventory</a></p>
+<form method="post" class="card">{{ csrf() }}
+{% for field in fields %}
+  {% if field == 'is_active' %}<label><input type="checkbox" name="is_active" {% if not component or component.is_active %}checked{% endif %}>Active</label>
+  {% elif field == 'item_type' %}<label>Item type<select name="item_type"><option value="consumable">Consumable</option><option value="borrow_only" {% if component and component.item_type.value == 'borrow_only' %}selected{% endif %}>Borrow only</option></select></label>
+  {% else %}{{ input(field, 'Total stock' if field == 'physical_stock' else field|replace('_',' ')|title, 'number' if field in ['physical_stock','low_stock_threshold'] else 'text', component|attr(field) if component else 0 if field in ['physical_stock','low_stock_threshold'] else '', field not in ['remarks','specification']) }}
+  {% endif %}
+{% endfor %}
+<button>Save audited component change</button> <a href="{{ back_to_inventory }}">Cancel</a></form>

@@ -1,0 +1,40 @@
+{% set reader_labels = {'online': 'Online', 'offline': 'Offline', 'busy': 'Busy', 'unavailable': 'Unavailable'} %}
+<section class="rfid-layout" aria-label="RFID card registration"
+         data-rfid-status-url="{{ url_for('portal.student_rfid_status') }}"
+         data-rfid-start-url="{{ url_for('portal.student_rfid_start') }}"
+         data-rfid-cancel-url="{{ url_for('portal.student_rfid_cancel') }}">
+  <section class="card rfid-card" aria-labelledby="rfid-registration-heading">
+    <h2 id="rfid-registration-heading" tabindex="-1">Card registration</h2>
+    <dl class="rfid-details">
+      <div class="rfid-detail"><dt>Your card</dt><dd id="rfid-card-state" data-rfid-card-state class="badge{{ ' success' if enrollment.registered else '' }}">{{ 'Registered' if enrollment.registered else 'Not registered' }}</dd></div>
+      <div class="rfid-detail"><dt>Registration reader</dt><dd data-rfid-locker>{{ enrollment.locker_id or 'Not configured' }}</dd></div>
+      <div class="rfid-detail"><dt>Reader status</dt><dd data-rfid-reader class="badge{% if enrollment.reader_readiness == 'online' %} success{% elif enrollment.reader_readiness in ('offline', 'busy') %} warning{% endif %}">{{ reader_labels.get(enrollment.reader_readiness, 'Unavailable') }}</dd></div>
+    </dl>
+    <div class="rfid-session" data-rfid-session hidden>
+      <p class="rfid-message" data-rfid-message role="status" aria-atomic="true"></p>
+      <p data-rfid-countdown role="timer" aria-live="off" hidden></p>
+    </div>
+    <p class="warning rfid-feedback" data-rfid-stale role="status"></p>
+    <p class="warning rfid-feedback" data-rfid-error role="alert"></p>
+    <div class="rfid-actions" data-rfid-actions hidden>
+      <button type="button" aria-describedby="rfid-start-hint" data-rfid-start hidden disabled>Start registration</button>
+      <button type="button" class="secondary" data-rfid-cancel hidden disabled>Cancel registration</button>
+    </div>
+    <p class="muted rfid-start-hint" id="rfid-start-hint" data-rfid-start-hint hidden>Start is available when the reader is online and live status is connected.</p>
+    <noscript><p>{{ 'You can use your registered card for locker pickup.' if enrollment.registered else 'Enable JavaScript to register your RFID card on this page.' }}</p></noscript>
+  </section>
+  <section class="card rfid-card rfid-guide" aria-labelledby="rfid-help-heading">
+    <h2 id="rfid-help-heading">How to register</h2>
+    <ol class="rfid-steps" role="list">
+      <li data-rfid-step="1"><span class="rfid-step-number" aria-hidden="true">1</span><div><strong>Find the reader</strong><p>Go to the RFID reader at <strong data-rfid-location>{{ 'locker ' ~ enrollment.locker_id if enrollment.locker_id else 'the locker bank' }}</strong> with your 13.56 MHz RFID card.</p></div></li>
+      <li data-rfid-step="2"><span class="rfid-step-number" aria-hidden="true">2</span><div><strong>Start registration</strong><p>Choose <strong>Start registration</strong>. Wait for the page to tell you to tap your card.</p></div></li>
+      <li data-rfid-step="3"><span class="rfid-step-number" aria-hidden="true">3</span><div><strong>Tap and wait for confirmation</strong><p>Tap your card on the reader and wait for the page to confirm registration. Registration does not open a locker.</p></div></li>
+    </ol>
+    <p class="muted">If your card is lost or you need a replacement, contact Component Bank staff.</p>
+    <nav aria-label="RFID card links"><a href="{{ url_for('portal.password_change') }}">Back to Account</a></nav>
+  </section>
+  <script type="application/json" data-rfid-initial>{{ {
+    'registered': enrollment.registered, 'locker_id': enrollment.locker_id,
+    'reader_readiness': enrollment.reader_readiness, 'session': enrollment.session
+  }|tojson }}</script>
+</section>

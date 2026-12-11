@@ -1,0 +1,43 @@
+<nav class="request-detail-nav" aria-label="Request navigation"><a href="{{ back_url }}">← {{ back_label }}</a></nav>
+<section class="card request-detail-card" aria-labelledby="request-information">
+  <h2 id="request-information">Request details</h2>
+  <dl class="metadata">
+    <dt>Student</dt><dd>{{ student.full_name }}</dd>
+    <dt>Lecturer</dt><dd>{{ lecturer.full_name }}</dd>
+    <dt>Project title</dt><dd>{{ order.project_title }}</dd>
+    <dt>Purpose</dt><dd>{{ order.purpose }}</dd>
+    <dt>Submitted</dt><dd>{{ timestamp(order.created_at) }}</dd>
+  </dl>
+  {% include 'pages/request-schematic.html' %}
+  <h3>Requested items</h3>
+  {% include 'pages/request-items.html' %}
+</section>
+<div data-request-status-url="{{ url_for('portal.status', identity=order.id, live=1) }}"
+     data-request-fragment-url="{{ url_for('portal.detail', identity=order.id, fragment='status') }}">
+  <p role="status" data-request-announcement></p>
+  <p role="status" class="warning" data-request-stale></p>
+  {% include 'pages/request-live.html' %}
+  {% if g.user.role.value == 'lecturer' and order.status.value == 'PENDING_APPROVAL' %}
+  {% set decision_context = {'pending': 1} if request.args.get('pending') == '1' else {} %}
+  <section class="card decisions" aria-labelledby="review-request-heading" data-request-review>
+    <h2 id="review-request-heading">Review request</h2>
+    <div class="review-actions">
+      <form method="post" action="{{ url_for('portal.decision', identity=order.id, decision='approve', **decision_context) }}" aria-labelledby="approve-heading">
+        {{ csrf() }}
+        <h3 id="approve-heading">Approve request</h3>
+        <p class="muted">Send the request to staff for packing.</p>
+        <button type="submit">Approve</button>
+      </form>
+      <form method="post" action="{{ url_for('portal.decision', identity=order.id, decision='reject', **decision_context) }}" aria-labelledby="reject-heading">
+        {{ csrf() }}
+        <h3 id="reject-heading">Reject request</h3>
+        <p class="muted">Decline the request and optionally tell the student why.</p>
+        <label for="rejection-reason">Rejection reason (optional)</label>
+        <textarea id="rejection-reason" name="reason" maxlength="2000" rows="3"></textarea>
+        <button type="submit" class="destructive">Reject</button>
+      </form>
+    </div>
+  </section>
+  {% endif %}
+</div>
+<script defer src="{{ url_for('static', filename='request-status.js') }}"></script>

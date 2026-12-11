@@ -1,0 +1,38 @@
+{% from 'data-macros.html' import badge, scroll_hint %}
+<section class="staff-work">
+<div class="staff-bar data-toolbar"><nav class="data-tabs" aria-label="Account roles">
+{% for key,label in [('student','Students'),('staff','Staff'),('lecturer','Lecturers')] %}
+  <a href="{{ url_for('portal.accounts', role=key, q=account_query or none) }}" {% if role == key %}aria-current="page"{% endif %}>{{ label }} <span class="badge">{{ counts.get(key,0) }}</span></a>
+{% endfor %}</nav>
+<form class="staff-inline" method="get" action="{{ url_for('portal.accounts') }}"><input type="hidden" name="role" value="{{ role }}"><input type="search" id="account-search" name="q" value="{{ account_query }}" maxlength="200" aria-label="Search accounts by name, email or ID" placeholder="Search name, email or ID"><button>Search</button></form></div>
+{% if role == 'staff' %}
+<details class="create-staff"><summary>Create Staff Account</summary>
+<form method="post">{{ csrf() }}<input type="hidden" name="q" value="{{ account_query }}" data-account-query>{{ input('full_name','Full name') }}{{ input('institutional_id','Staff ID') }}{{ input('email','Email','email') }}<label>Initial password (8–256 characters)<input name="password" type="password" minlength="8" maxlength="256" autocomplete="new-password" required></label><label><input type="checkbox" name="is_active" checked> Active</label><button>Create staff</button></form>
+</details>{% endif %}
+{% if users %}{{ scroll_hint('accounts-scroll') }}{% endif %}
+<div class="table data-table {{ 'data-table--accounts' if role != 'lecturer' else 'data-table--lecturers' }}" role="region" aria-label="{{ role|capitalize }} accounts"{% if users %} aria-describedby="accounts-scroll" tabindex="0"{% else %} hidden{% endif %}>
+<table><thead><tr><th scope="col">Name{% if role != 'lecturer' %} &amp; {{ 'Matric' if role == 'student' else 'Staff' }} ID{% endif %}</th><th scope="col">Email</th>{% if role != 'staff' %}<th scope="col">Status</th>{% endif %}{% if role != 'lecturer' %}<th scope="col">RFID card</th>{% endif %}<th scope="col">Active</th><th scope="col">Action</th></tr></thead><tbody>
+{% for user in users %}{% set form = 'account-' ~ user.id %}
+<tr data-account="{{ user.full_name }} {{ user.email }} {{ user.institutional_id }}"{% if user.id not in matching_ids %} hidden{% endif %}>
+  <th scope="row"><strong>{{ user.full_name }}</strong>{% if role != 'lecturer' %}<small>{{ user.institutional_id }}</small>{% endif %}</th><td>{{ user.email }}</td>
+  {% if role != 'staff' %}<td><div class="data-badge-group">{{ badge('Verified', 'success') if user.email_verified_at else badge('Unverified', 'warning') }}{% if role == 'lecturer' and user.email|lower == config.TEST_LECTURER_EMAIL|lower %}{{ badge('Test Lecturer') }}{% endif %}</div></td>{% endif %}
+  {% if role != 'lecturer' %}
+  <td>
+    <div class="data-badge-group">{{ badge('Registered', 'success') if user.rfid_uid else badge('Not registered') }}</div>
+    <form class="staff-inline data-rfid-form" method="post" action="{{ url_for('portal.account_rfid', user_id=user.id) }}">
+      {{ csrf() }}<input type="hidden" name="q" value="{{ account_query }}" data-account-query>
+      <input type="text" name="rfid_uid" aria-label="New RFID UID for {{ user.full_name }}" placeholder="New RFID UID" autocomplete="off" spellcheck="false" maxlength="64" required>
+      <button name="action" value="{{ 'replace' if user.rfid_uid else 'bind' }}">{{ 'Replace card' if user.rfid_uid else 'Register card' }}</button>
+    </form>
+    {% if user.rfid_uid %}
+    <form method="post" action="{{ url_for('portal.account_rfid', user_id=user.id) }}">
+      {{ csrf() }}<input type="hidden" name="q" value="{{ account_query }}" data-account-query>
+      <button name="action" value="remove" class="destructive" aria-label="Remove card for {{ user.full_name }}">Remove card</button>
+    </form>
+    {% endif %}
+  </td>
+  {% endif %}
+  <td><label class="data-check"><input form="{{ form }}" type="checkbox" name="is_active" aria-label="Active: {{ user.full_name }}" {% if user.is_active %}checked{% endif %}> Active</label></td>
+  <td><form method="post" action="{{ url_for('portal.accounts') }}" id="{{ form }}">{{ csrf() }}<input type="hidden" name="user_id" value="{{ user.id }}"><input type="hidden" name="q" value="{{ account_query }}" data-account-query><button aria-label="Save account status for {{ user.full_name }}">Save</button></form></td>
+</tr>{% endfor %}</tbody></table></div>
+<p id="accounts-empty" class="data-empty" {% if matching_ids %}hidden{% endif %}>No matching accounts.</p></section>

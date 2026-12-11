@@ -1,0 +1,29 @@
+<form method="get" class="filters card data-catalogue-filters">{{ input('q', 'Search specifications', value=request.args.get('q',''), required=false) }}<label>Category<select name="category"><option value="">All categories</option>{% for c in categories %}<option {% if request.args.get('category') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label><label>Subcategory<select name="subcategory"><option value="">All subcategories</option>{% for c in subcategories %}<option {% if request.args.get('subcategory') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="available" value="1" {% if request.args.get('available') %}checked{% endif %}>Available only</label><div class="catalogue-filter-actions"><button>Filter</button><a class="button secondary-link" href="{{ url_for('portal.catalogue') }}">Clear filters</a></div></form>
+<p class="muted">{{ pagination.total }} components{% if pagination.pages %} · Page {{ pagination.page }} of {{ pagination.pages }}{% endif %}</p>
+{% from 'data-macros.html' import badge %}
+<section class="catalogue-list data-catalogue" aria-label="Catalogue results">
+  <div class="catalogue-head" aria-hidden="true"><span>Component</span><span>Availability</span><span>Add to request</span></div>
+  {% for c in pagination.items %}
+  {% set quantity = session.get('cart',{}).get(c.id|string,0) %}
+  {% set remaining = [0, ([c.available_stock, 100000]|min) - quantity]|max %}
+  <article class="catalogue-row" data-component="{{ c.id }}">
+    <div><h2>{{ c.name }}</h2><p>{{ c.specification }}</p><small>{{ c.category }} / {{ c.subcategory }}</small>{% if c.remarks %}<p class="muted">{{ c.remarks }}</p>{% endif %}</div>
+    <div class="data-badge-group">
+      {{ badge(c.available_stock ~ (' available' if c.available_stock else ' out of stock'), 'success' if c.available_stock else 'danger') }}
+      {% if c.available_stock and c.available_stock <= c.low_stock_threshold %}{{ badge('Low stock', 'warning') }}{% endif %}
+      {% if c.item_type.value == 'borrow_only' %}{{ badge('Borrow Only', 'warning') }}{% endif %}
+      <p class="badge in-cart data-badge" {% if not quantity %}hidden{% endif %} data-in-cart="{{ c.id }}">In Cart: {{ quantity }}</p>
+    </div>
+    <form method="post" action="/student/cart" data-add="{{ c.id }}" data-available="{{ c.available_stock }}">
+      {{ csrf() }}<input type="hidden" name="component_id" value="{{ c.id }}"><input type="hidden" name="action" value="add">
+      <div class="stepper">
+        <button type="button" data-step="-1" aria-label="Decrease quantity for {{ c.name }}" {% if not remaining %}disabled{% endif %} hidden>−</button>
+        <input aria-label="Quantity for {{ c.name }}" type="number" name="quantity" min="1" max="{{ remaining }}" value="{{ 1 if remaining else 0 }}" required {% if not remaining %}disabled{% endif %}>
+        <button type="button" data-step="1" aria-label="Increase quantity for {{ c.name }}" {% if not remaining %}disabled{% endif %} hidden>+</button>
+      </div>
+      <button type="submit" {% if not remaining %}disabled{% endif %}>Add</button>
+      <span class="row-error" role="status"></span>
+    </form>
+  </article>
+  {% else %}<p class="data-empty">No matching components. Try clearing your filters.</p>{% endfor %}
+</section>

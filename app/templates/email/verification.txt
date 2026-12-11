@@ -1,0 +1,2 @@
+{% extends 'email/_message.txt' %}{% block message %}Verify your account using this single-use expiring link: {{ payload.url }}
+If you did not register, ignore this email.{% endblock %}

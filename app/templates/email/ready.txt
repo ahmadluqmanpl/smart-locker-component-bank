@@ -1,0 +1,1 @@
+{% extends 'email/_message.txt' %}{% block message %}Your components are ready for collection. Use your registered RFID card within 24 hours of the ready time, before the exact expiry below.{% endblock %}

@@ -1,0 +1,11 @@
+FTKEK Component Bank
+Hello {{ name }},
+{% block message %}{% endblock %}
+{% if payload.reference %}Request: {{ payload.reference }}{% endif %}
+{% if payload.reason %}Reason: {{ payload.reason }}{% endif %}
+{% if payload.ready_at %}Ready: {{ display_time(payload.ready_at) }}{% endif %}
+{% if payload.expires_at %}Expiry: {{ display_time(payload.expires_at) }}{% endif %}
+{% if payload.collected_at %}Collected: {{ display_time(payload.collected_at) }}{% endif %}
+{% if payload.request_id %}Open request after login: {{ config.APP_BASE_URL }}/requests/{{ payload.request_id }}
+Decisions require an authorized POST action.{% endif %}
+UTC is authoritative. Local time is Asia/Kuala_Lumpur (+0800).

@@ -1,0 +1,73 @@
+.locker-header h2 {
+    margin: 0 0 .5rem;
+}
+
+.locker-device,
+.locker-card-heading,
+.locker-readings {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem .75rem;
+}
+
+.locker-header small {
+    display: block;
+    margin-top: .35rem;
+}
+
+.locker-card-heading h3 {
+    margin: 0;
+    font-size: 1rem;
+}
+
+.locker-grid {
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+}
+
+.locker-grid .card {
+    margin: 0;
+}
+
+.locker-grid form {
+    margin-top: .75rem;
+}
+
+.locker-grid form small {
+    display: block;
+    margin-top: .25rem;
+}
+
+.locker-notice:not(:empty) {
+    margin-block: .75rem;
+    padding: .75rem 1rem;
+    border: 1px solid var(--border);
+    border-inline-start: 4px solid var(--warning);
+    border-radius: var(--radius);
+    background: var(--surface);
+}
+
+.locker-recovery-notice p {
+    margin: 0;
+}
+
+.locker-recovery-notice:has([data-locker-reload]:not([hidden])) {
+    margin-block: .75rem;
+    padding: .75rem 1rem;
+    border-inline-start: 4px solid var(--warning);
+    background: var(--surface);
+}
+
+[data-locker-reload] {
+    margin-top: .5rem;
+}
+
+[data-locker-code],
+[data-locker-reload] {
+    scroll-margin-top: 100px;
+}
+
+[data-locker-code]:focus {
+    outline: 3px solid var(--focus);
+    outline-offset: 3px;
+}

@@ -1,0 +1,1 @@
+{% extends 'email/_message.txt' %}{% block message %}An unclaimed locker requires recovery. Initiate clearance in the staff portal. Do not release reservations before confirming physical recovery.{% endblock %}

@@ -1,0 +1,1 @@
+{% extends 'email/_message.txt' %}{% block message %}Your request was approved and awaits staff packing. Reservations are retained.{% endblock %}

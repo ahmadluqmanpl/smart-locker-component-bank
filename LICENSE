@@ -1,0 +1,27 @@
+Copyright (c) 2026 [Ahmad Luqman], Faculty of Electronic and Computer Engineering (FTKEK), Universiti Teknikal Malaysia Melaka (UTeM).
+All Rights Reserved.
+
+PROPRIETARY ACADEMIC SOURCE-AVAILABLE LICENSE (NO REDISTRIBUTION)
+
+1. Permitted Use (Viewing and Local Evaluation Only)
+You are granted a limited, non-exclusive, revocable, non-transferable permission to:
+(a) View the source code and documentation in this repository; and
+(b) Clone and run the software locally solely for academic assessment, grading, educational review, or personal non-commercial testing.
+
+2. Prohibited Actions (No Redistribution Without Permission)
+Except as expressly permitted in Section 1 or required by the hosting platform's Terms of Service, you may NOT, without prior written permission from the copyright holder(s):
+(a) Redistribute, republish, mirror, or share the source code, compiled binaries, firmware, or documentation in any public or private repository, archive, or package;
+(b) Distribute modified versions or derivative works based on this repository;
+(c) Sublicense, sell, rent, lease, or use this project for any commercial purpose or live organizational deployment; or
+(d) Remove or alter copyright notices, attribution, or this license file.
+
+3. Institutional Marks and Third-Party Components
+This license applies strictly to original project code and documentation created by the author(s). It does not grant any rights to university names, logos, trademarks, or institution-supplied datasets. Third-party libraries, frameworks, and tools referenced or installed as dependencies remain governed by their own respective licenses.
+
+4. Disclaimer of Warranty and Hardware Safety Liability
+THIS SOFTWARE, FIRMWARE, AND HARDWARE DOCUMENTATION ARE PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE, OR NON-INFRINGEMENT.
+
+THIS PROJECT INTERFACES WITH ELECTRICAL HARDWARE INCLUDING RELAYS, POWER SUPPLIES, AND SOLENOID LOCKS. IN NO EVENT SHALL THE COPYRIGHT HOLDER(S) OR UNIVERSITI TEKNIKAL MALAYSIA MELAKA BE LIABLE FOR ANY CLAIM, HARDWARE DAMAGE, ELECTRICAL HAZARD, DATA LOSS, OR OTHER LIABILITY ARISING FROM THE USE OR TESTING OF THIS REPOSITORY.
+
+5. Permission Requests
+To request written permission for redistribution, deployment, or derivative use, contact the project maintainer via GitHub or UTeM.

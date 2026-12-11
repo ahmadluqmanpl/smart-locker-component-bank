@@ -1,0 +1,72 @@
+<div class="cart-layout">
+<section class="cart-lines" aria-label="Cart items">
+  <p id="cart-save-status" class="muted" role="status" tabindex="-1" hidden></p>
+  {% for item in components %}
+  <article class="cart-line" data-cart-line="{{ item.id }}" data-unavailable="{{ 'true' if item.warning else 'false' }}">
+    <div class="line-description">
+      <h2>{{ item.name }}</h2>
+      <p>{{ item.specification }}</p>
+      {% if item.borrow_only %}<span class="badge borrow">Borrow Only</span>{% endif %}
+      <small id="cart-stock-{{ item.id }}" data-available>{{ item.available }} available</small>
+      <small data-saved-quantity {% if item.available %}hidden{% endif %}>{{ item.quantity }} in cart</small>
+      <p class="badge warning" data-cart-warning {% if not item.warning %}hidden{% endif %}>{{ item.warning }}</p>
+    </div>
+    <div class="line-actions">
+      <form method="post" action="{{ url_for('portal.cart') }}" data-cart-update="{{ item.id }}" {% if not item.available %}hidden{% endif %}>
+        {{ csrf() }}<input type="hidden" name="component_id" value="{{ item.id }}">
+        <div class="stepper">
+          <button type="button" data-step="-1" aria-label="Decrease {{ item.name }}" hidden>−</button>
+          <input name="quantity" aria-label="Quantity for {{ item.name }}" aria-describedby="cart-stock-{{ item.id }} cart-error-{{ item.id }}" type="number" inputmode="numeric" min="1" max="{{ [item.available, 100000]|min }}" value="{{ item.quantity }}" required>
+          <button type="button" data-step="1" aria-label="Increase {{ item.name }}" hidden>+</button>
+        </div>
+        <button class="secondary fallback-update">Update</button>
+      </form>
+      <form method="post" action="{{ url_for('portal.cart') }}" data-cart-remove>
+        {{ csrf() }}<input type="hidden" name="component_id" value="{{ item.id }}"><input type="hidden" name="quantity" value="0">
+        <button class="secondary" aria-label="Remove {{ item.name }}">Remove</button>
+      </form>
+    </div>
+    <p class="row-error" id="cart-error-{{ item.id }}" role="status"></p>
+  </article>
+  {% endfor %}
+  <p class="card" id="empty-cart" {% if components %}hidden{% endif %}>Your cart is empty. <a href="{{ browse_url }}">Browse catalogue</a></p>
+  <a id="continue-browsing" href="{{ browse_url }}">← Continue browsing</a>
+</section>
+{% set unavailable = components|selectattr('warning')|list %}
+{% set values = checkout_values|default({}, true) %}
+<form method="post" enctype="multipart/form-data" action="{{ url_for('portal.submit') }}" class="card checkout-summary" aria-labelledby="checkout-heading">
+  {{ csrf() }}
+  <input type="hidden" name="checkout_token" value="{{ checkout_token|default('') }}">
+  <h2 id="checkout-heading">Checkout Summary</h2>
+  {% if checkout_error %}<p class="schematic-error" role="alert" tabindex="-1" data-checkout-error>{{ checkout_error }}</p>{% endif %}
+  <div class="checkout-totals">
+    <small>{{ g.user.full_name }} &middot; {{ g.user.institutional_id }}</small>
+    <p><strong data-line-count>{{ components|length }}</strong> line items · <strong data-cart-count>{{ session.get('cart',{}).values()|sum }}</strong> total units</p>
+  </div>
+  <label>Course / Project Title<input name="project_title" value="{{ values.get('title', '') }}" required maxlength="255"></label>
+  <label>Purpose<textarea name="purpose" required maxlength="4000">{{ values.get('purpose', '') }}</textarea></label>
+  <label>Lecturer<select name="lecturer_id" required {% if not lecturers %}disabled{% endif %}><option value="">Select your lecturer</option>{% for lecturer in lecturers %}<option value="{{ lecturer.id }}" {% if values.get('lecturer_id')|string == lecturer.id|string %}selected{% endif %}>{{ lecturer.full_name }} — {{ lecturer.email }}</option>{% endfor %}</select></label>
+  <div class="schematic-picker" data-schematic-picker>
+    <label for="checkout-schematic">Circuit schematic (required)</label>
+    <small id="schematic-hint">Choose one PDF, PNG, JPEG or WebP file, up to 10 MB. <span data-schematic-drop-hint hidden>You can also drop it here.</span></small>
+    <input type="file" id="checkout-schematic" name="schematic" accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/png,image/jpeg,image/webp" required
+           aria-describedby="schematic-hint schematic-error" {% if schematic_error %}aria-invalid="true"{% endif %}>
+    <p id="schematic-error" class="schematic-error" role="alert">{{ schematic_error|default('', true) }}</p>
+    <div class="schematic-selection">
+      <p class="schematic-file" role="status" data-schematic-status></p>
+      <span class="badge" data-schematic-pdf aria-hidden="true" hidden>PDF</span>
+      <img class="schematic-image" data-schematic-image alt="Preview of the selected circuit schematic" hidden>
+      <button class="secondary" type="button" data-schematic-clear hidden>Remove selected file</button>
+    </div>
+  </div>
+  <p class="muted">Your lecturer reviews the request before staff prepare your components.</p>
+  <div id="checkout-blockers" class="warning">
+    <p data-blocker="empty" {% if components %}hidden{% endif %}>Add an item before checkout.</p>
+    <p data-blocker="unavailable" {% if not unavailable %}hidden{% endif %}>Remove unavailable items or reduce quantities to the available stock before checkout.</p>
+    <p data-blocker="lecturer" {% if lecturers %}hidden{% endif %}>No eligible lecturers are available. Contact component bank staff before submitting.</p>
+    <p data-blocker="saving" hidden>Wait until the cart finishes saving.</p>
+  </div>
+  <p class="muted" role="status" data-checkout-status hidden></p>
+  <button type="submit" aria-describedby="checkout-blockers" {% if not components or unavailable or not lecturers %}disabled{% endif %}>Submit Component Request</button>
+</form>
+</div>

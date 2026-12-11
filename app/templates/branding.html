@@ -1,0 +1,3 @@
+{% macro branding(logos) %}
+<span class="institution-logos"><span class="utem-emblem">{% if logos.get('utem') %}<img src="{{ url_for('static', filename=logos.utem) }}" alt="UTeM">{% else %}UTeM{% endif %}</span><span class="ftkek-emblem">{% if logos.get('ftkek') %}<img src="{{ url_for('static', filename=logos.ftkek) }}" alt="FTKEK">{% else %}FTKEK{% endif %}</span></span>
+{% endmacro %}
