@@ -25,7 +25,10 @@ const menu = document.querySelector('#navigation');
 const trigger = document.querySelector('[data-open="navigation"]');
 if (menu && trigger) {
     const compactNav = matchMedia('(width < 75em)');
-    const inDisclosure = node => node && (node === trigger || menu.contains(node));
+    // The icon inside the trigger fires a click of its own, so descendant nodes
+    // count as "inside": otherwise the document handler closes the menu that the
+    // trigger handler just opened.
+    const inDisclosure = node => node && (trigger === node || trigger.contains(node) || menu.contains(node));
     const expanded = () => compactNav.matches && !menu.hidden;
     function setMenu(open) {
         menu.hidden = compactNav.matches && !open;
@@ -344,10 +347,14 @@ if (lockerGrid) {
     };
     const actions = Object.entries(actionSelectors);
     const actionForms = Object.values(actionSelectors).join(', ');
+    // Portal commands (Open bay / tare / calibrate) are rendered hidden unless the
+    // bay was command-ready at page load; polling must keep their visibility current.
+    const commandSelectors = ['[data-command-open]', '[data-command-tare]', '[data-command-calibrate]'];
+    const guardedForms = actionForms + ', ' + commandSelectors.join(', ');
     const isActionUrl = url => url === null || (typeof url === 'string' && /^\/(?![/\\])/.test(url));
     const isLockerSnapshot = locker => locker &&
         ['state', 'state_label', 'door_label', 'lock_label'].every(key => typeof locker[key] === 'string') &&
-        ['commissioned', 'inspection_fault', 'weight_warning', 'controller_clear_pending'].every(key => typeof locker[key] === 'boolean') &&
+        ['commissioned', 'inspection_fault', 'weight_warning', 'controller_clear_pending', 'command_ready', 'command_pending'].every(key => typeof locker[key] === 'boolean') &&
         actions.every(([key]) => isActionUrl(locker[key]));
     const showStale = () => {
         stale = true;
@@ -355,8 +362,8 @@ if (lockerGrid) {
         if (pollError.textContent !== message) pollError.textContent = message;
         const focusedButton = document.activeElement?.closest('button');
         const focusedForm = focusedButton?.form ?? null;
-        lockerGrid.querySelectorAll(actionForms).forEach(form => form.querySelector('button').disabled = true);
-        if (lockerGrid.contains(focusedForm) && focusedForm.matches(actionForms)) focusedForm.closest('[data-locker-code]').focus();
+        lockerGrid.querySelectorAll(guardedForms).forEach(form => form.querySelector('button').disabled = true);
+        if (lockerGrid.contains(focusedForm) && focusedForm.matches(guardedForms)) focusedForm.closest('[data-locker-code]').focus();
         if (reloadLink && !recoveryLocked) {
             // Polling does not return recovery assignments or allowed recovery actions.
             recoveryLocked = true;
@@ -401,10 +408,19 @@ if (lockerGrid) {
                 card.querySelector('[data-locker-uncommissioned]').hidden = locker.commissioned || locker.state === 'AVAILABLE';
                 card.querySelector('[data-locker-door]').textContent = locker.door_label;
                 card.querySelector('[data-locker-lock]').textContent = locker.lock_label;
+                card.querySelector('[data-locker-session]').textContent = locker.session_label;
                 card.querySelector('[data-locker-inspection]').hidden = !locker.inspection_fault;
                 card.querySelector('[data-locker-weight-warning]').hidden = !locker.weight_warning;
                 for (const [key, selector] of actions) updateForm(card.querySelector(selector), locker[key]);
+                for (const selector of commandSelectors) {
+                    const form = card.querySelector(selector);
+                    if (!form) continue;
+                    form.hidden = !locker.command_ready;
+                    const button = form.querySelector('button');
+                    if (button) button.disabled = !locker.command_ready || locker.command_pending;
+                }
                 card.querySelector('[data-controller-clear-pending]').hidden = !locker.controller_clear_pending;
+                card.querySelector('[data-command-pending]').hidden = !locker.command_pending;
             });
             stale = false;
             pollError.textContent = '';
@@ -415,7 +431,7 @@ if (lockerGrid) {
         }
     };
     lockerGrid.addEventListener('submit', event => {
-        if ((event.target.matches(actionForms) && (stale || event.target.hidden)) ||
+        if ((event.target.matches(guardedForms) && (stale || event.target.hidden)) ||
             (recoveryLocked && event.target.matches(recoverySelector))) {
             event.preventDefault();
             event.stopPropagation();
@@ -428,6 +444,23 @@ if (lockerGrid) {
     setInterval(refresh, 5000);
     document.addEventListener('visibilitychange', refresh);
 }
+
+// Keep the packing queue current without a manual refresh. The whole page is
+// fetched and only this region is swapped, so focus and scroll stay intact.
+const packingRegion = document.querySelector('[data-packing-region]');
+if (packingRegion) setInterval(async () => {
+    if (document.hidden || packingRegion.contains(document.activeElement)) return;
+    try {
+        const response = await fetch(location.pathname + '?tab=packing', {cache: 'no-store'});
+        if (!response.ok) return;
+        const doc = new DOMParser().parseFromString(await response.text(), 'text/html');
+        const fresh = doc.querySelector('[data-packing-region]');
+        if (fresh && fresh.innerHTML !== packingRegion.innerHTML) packingRegion.innerHTML = fresh.innerHTML;
+        const freshCount = doc.querySelector('.staff-metrics a[href="?tab=packing"] strong');
+        const shownCount = document.querySelector('.staff-metrics a[href="?tab=packing"] strong');
+        if (freshCount && shownCount) shownCount.textContent = freshCount.textContent;
+    } catch {}
+}, 5000);
 
 const pendingBadge = document.querySelector('[data-count-url]');
 if (pendingBadge) setInterval(async () => {

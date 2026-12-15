@@ -11,11 +11,16 @@ from tests.test_phase2 import setup, signed, csrf
 
 
 def test_every_role_scoped_method_rejects_other_roles(app, setup):
+    # Tap enrolment endpoints are shared by students and staff (both can link a card).
+    shared = {'/student/rfid/status', '/student/rfid/start', '/student/rfid/cancel',
+              '/staff/rfid/status', '/staff/rfid/start', '/staff/rfid/cancel'}
     for actor in setup[:3]:
         client = app.test_client()
         signed(client, actor)
         token = csrf(client)
         for rule in app.url_map.iter_rules():
+            if rule.rule in shared:
+                continue
             root = rule.rule.split('/')[1]
             required = 'student' if root == 'catalogue' else root
             if required not in ('student', 'lecturer', 'staff') or required == actor.role.value:
@@ -30,7 +35,8 @@ def test_unowned_request_actions(app, setup):
     student, lecturer, _, part = setup
     order = checkout(student, {part.id: 1}, lecturer.id, 'Lab', 'Study')
     for role in [Role.STUDENT, Role.LECTURER]:
-        other = User(full_name='Other', email=f'other.{role.value}@utem.edu.my', institutional_id=role.value,
+        email = role.value + '@student.utem.edu.my' if role == Role.STUDENT else f'other.{role.value}@utem.edu.my'
+        other = User(full_name='Other', email=email, institutional_id=role.value,
                      role=role, password_hash='unused', email_verified_at=now())
         db.session.add(other)
         db.session.commit()
@@ -53,7 +59,7 @@ def test_resend_cooldown_and_sibling_verification_links(app, setup):
     db.session.commit()
     client = app.test_client()
     token = csrf(client)
-    assert client.post('/login/student', data=dict(csrf_token=token, email=student.email, password='test-password-123')).status_code == 400
+    assert client.post('/login', data=dict(csrf_token=token, email=student.email, password='test-password-123')).status_code == 400
     for email in [student.email, student.email, 'absent@student.utem.edu.my']:
         result = client.post('/verification/resend', data=dict(csrf_token=token, email=email))
         assert result.status_code == 200 and b'If eligible' in result.data

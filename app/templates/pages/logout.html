@@ -1,0 +1,8 @@
+<form method="post" action="{{ url_for('portal.logout') }}" class="card auth-card">
+  {{ csrf() }}
+  <p>Log out of the component bank on this browser?</p>
+  <div class="rfid-prompt-actions">
+    <button type="submit">Log out</button>
+    <a class="button secondary-link" href="{{ url_for('portal.home') }}">Cancel</a>
+  </div>
+</form>

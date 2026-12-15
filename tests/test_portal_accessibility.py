@@ -3,13 +3,14 @@ from tests.test_phase2 import csrf, setup, signed
 
 def test_registration_failure_keeps_linked_inline_errors(app):
     client = app.test_client()
-    path = '/register/student'
+    path = '/register'
     result = client.post(path, data={
         'csrf_token': csrf(client, path),
         'full_name': 'Example Student',
         'institutional_id': 'B12345',
         'email': 'different@student.utem.edu.my',
         'password': 'test-password-123',
+        'password_confirm': 'test-password-123',
         'consent': 'yes',
     })
     assert result.status_code == 400
@@ -40,7 +41,7 @@ def test_student_navigation_has_no_script_dependency_and_named_count(app, setup)
 
 
 def test_guest_header_has_accessible_icon_theme_toggle_without_student_cart(app):
-    result = app.test_client().get('/')
+    result = app.test_client().get('/', follow_redirects=True)
     assert result.status_code == 200
     assert b'id="theme-toggle" aria-label="Dark theme" aria-pressed="false" title="Switch to dark theme"' in result.data
     assert b'class="theme-moon"' in result.data

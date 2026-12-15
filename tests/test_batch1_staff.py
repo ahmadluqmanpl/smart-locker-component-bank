@@ -54,7 +54,11 @@ def test_locker_labels_in_html_and_json(app, setup):
     assert payload['lockers'] == [dict(code='L01', state='RESERVED_FOR_LOADING', door='CLOSED', commissioned=True,
         state_label='Reserved for loading', door_label='Door closed', lock_label='Unknown',
         inspection_fault=False, weight_warning=False, reset_url=None, clear_url=None, controller_clear_url=None,
-        controller_clear_pending=False)]
+        controller_clear_pending=False, weight_check_enabled=True, weight_check_label='ON',
+        weight_check_url='/staff/lockers/1/weight-check',
+        open_url='/staff/lockers/1/open', tare_url='/staff/lockers/1/tare',
+        calibrate_url='/staff/lockers/1/calibrate', cal_factor=None, command_ready=False,
+        command_pending=False, session_label='No active session')]
     html = client.get('/staff?tab=lockers').get_data(as_text=True)
     for fragment in ('data-locker-code="L01"', 'data-locker-state>Reserved for loading', 'data-locker-door>Door closed'):
         assert fragment in html

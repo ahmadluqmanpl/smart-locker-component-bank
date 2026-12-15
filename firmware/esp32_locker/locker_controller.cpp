@@ -1,6 +1,7 @@
 #include "locker_controller.h"
 #include "config.h"
 #include "locker_api.h"
+#include "version.h"
 #include "weight.h"
 #include <driver/gpio.h>
 #include <esp_system.h>
@@ -74,6 +75,21 @@ Request maintenanceStatuses[MAINTENANCE_STATUS_CAPACITY];
 uint8_t maintenanceStatusHead, maintenanceStatusCount;
 char anytimeId[UUID_SIZE];
 bool anytimeOpened, onlineCyclePending, ambiguousScan, serverUnreachable;
+// One unlock per card presentation: cleared only after the card leaves the field.
+bool cardReleased = true;
+// Most recent latch reason. Persisted in NVS so a reboot still explains the fault.
+char faultWhy[48] = "(none)";
+const char* lastFault = faultWhy;
+// Staff command handling: each delivered token runs once and is echoed back once.
+char commandReport[UUID_SIZE];
+char commandReportKind[16];
+bool commandReportOk;
+float commandCalFactor;
+char lastCommandToken[UUID_SIZE];
+// Weight calibration completes on a later tick (the HX711 may be mid-conversion
+// when the reply arrives); keep token/kind until takeResult() reports back.
+char deferredCommandToken[UUID_SIZE];
+char deferredCommandKind[16];
 bool lastWeightWarning;
 bool serverStateKnown;
 uint8_t serverActiveMask, serverFaultMask, serverFaultKnownMask;
@@ -82,6 +98,10 @@ uint32_t anytimeAt, serverStateAt;
 Purpose purpose = Purpose::None;
 char line1[22] = "Present RFID";
 char line2[22] = "L01 bench";
+// A denied scan is shown for DENY_HOLD_MS, then the idle prompt returns.
+char denyTop[22] = "Access denied";
+char denyBottom[22] = "See staff";
+uint32_t denyUntil;
 
 bool save() {
   if (storageReady && store.putBytes("journal", &snapshot, sizeof(snapshot)) == sizeof(snapshot)) return true;
@@ -93,6 +113,8 @@ bool save() {
 
 void fault(const char* reason) {
   ++hazardGeneration;
+  strlcpy(faultWhy, reason, sizeof(faultWhy));
+  if (storageReady) store.putString("fault-why", faultWhy);
   clearance = {};  // A previous inspection does not cover a new fault.
   journal.fault = true;
   Serial.println(reason);
@@ -114,6 +136,13 @@ Request statusRequest(bool boot) {
   if (activeLocker != NO_LOCK) job.doors[activeLocker] = unlocked ? Door::Open : Door::Closed;
   Request request{job, journal.fault, journal.halted};
   request.weightWarning = weight::warning();
+  // A staff command result rides on every status report until one is confirmed.
+  if (commandReport[0]) {
+    strlcpy(request.commandToken, commandReport, sizeof(request.commandToken));
+    strlcpy(request.commandKind, commandReportKind, sizeof(request.commandKind));
+    request.commandOk = commandReportOk;
+    request.calFactor = commandCalFactor;
+  }
   if (unlocked && anytimeId[0]) strlcpy(request.maintenanceAccessId, anytimeId, sizeof(request.maintenanceAccessId));
   if (receiptsReady) {
     request.receiptCount = receiptQueue.count;
@@ -163,6 +192,7 @@ void queueMaintenanceStatus() {
 }
 
 void reportBreach(const char* reason) {
+  Serial.printf("[BREACH] t=%lu %s\n", static_cast<unsigned long>(millis()), reason);
   breach = true;
   fault(reason);
   if (!breachStatusPending) {
@@ -191,6 +221,8 @@ void notice(uint32_t now, const char* top, const char* bottom, uint16_t hz, uint
 
 bool clearInspection(const char* uid, uint32_t now) {
   if (!physicallyLocked() || !storageReady || sessionOpen) return false;
+  strlcpy(faultWhy, "(none)", sizeof(faultWhy));
+  store.putString("fault-why", faultWhy);
   relay(false);
   if (snapshot.edgesBlocked && journal.count) {
     // Keep the last rejected journal for supervised reconciliation, not retransmission.
@@ -211,6 +243,7 @@ bool clearInspection(const char* uid, uint32_t now) {
   lastHeartbeat = now - HEARTBEAT_MS;
   strlcpy(line1, "Present RFID", sizeof(line1));
   strlcpy(line2, "L01 bench", sizeof(line2));
+  denyUntil = 0;
   notice(now, nullptr, nullptr, 1800, 300);
   Serial.println(uid ? "Staff maintenance completed" : "Supervised controller clearance applied");
   return true;
@@ -258,6 +291,9 @@ void transition(uint32_t now) {
       weight::close();
       queueMaintenanceStatus();
       anytimeId[0] = '\0';  // Both immutable observations now own the ID until acknowledged.
+      notice(now, "Maintenance complete", "Locker secured", 2200, 2500);
+      strlcpy(line1, "Present RFID", sizeof(line1));
+      strlcpy(line2, "L01 bench", sizeof(line2));
     }
     lastHeartbeat = now - HEARTBEAT_MS;
     return;
@@ -279,6 +315,28 @@ void transition(uint32_t now) {
       sessionOpen = false;
       journal.session[0] = '\0';
       save();
+      // Closing the door ends the cycle: confirm it on the OLED, then the idle
+      // prompt returns. Without this the scan text stayed up, looking stuck.
+      if (purpose == Purpose::Load) notice(now, "Loading complete", "Ready for pickup", 2200, 2500);
+      else if (purpose == Purpose::Collect) notice(now, "Collection complete", "Thank you", 2200, 2500);
+      else notice(now, "Bay cleared", "Thank you", 2200, 2500);
+      strlcpy(line1, "Present RFID", sizeof(line1));
+      strlcpy(line2, "L01 bench", sizeof(line2));
+    }
+    // Securing the bay releases a latched breach so the alarm stops and the bay is
+    // usable again. The breach itself was already reported to the server.
+    if (breach) {
+      breach = false;
+      maintenance = false;
+      maintenanceOpened = false;
+      relay(false);
+      journal.fault = false;
+      // The latch is gone: do not keep reporting a stale reason on `p`.
+      strlcpy(faultWhy, "(none)", sizeof(faultWhy));
+      if (storageReady) store.putString("fault-why", faultWhy);
+      save();
+      notice(now, "Breach cleared", "Locker secured", 2700, 800);
+      lastHeartbeat = now - HEARTBEAT_MS;
     }
   }
   // Status is observational only, never a substitute for sequenced edges.
@@ -292,12 +350,15 @@ void monitorLock(uint32_t now) {
   if (!switchReady) {
     unlocked = sampled;
     switchReady = true;
-    if (unlocked) {
-      reportBreach("Boot unlocked; inspection required");
-    }
+    Serial.printf("[LOCK] t=%lu initial unlocked=%d\n", static_cast<unsigned long>(now), unlocked);
+    if (unlocked) reportBreach("Boot unlocked; inspection required");
     return;
   }
-  if (sampled != unlocked) { unlocked = sampled; transition(now); }
+  if (sampled != unlocked) {
+    Serial.printf("[LOCK] t=%lu transition -> unlocked=%d\n", static_cast<unsigned long>(now), sampled);
+    unlocked = sampled;
+    transition(now);
+  }
 }
 
 bool isMaintenanceStatus(const Job& job) {
@@ -353,6 +414,9 @@ void handleReply(const Reply& reply, uint32_t now) {
     }
   } else if (job.kind == Kind::Status) {
     if (reply.outcome == Outcome::Status) {
+      // Only a confirmed success retires the pending command result; a lost or
+      // rejected report keeps it attached to the next status request.
+      if (pending.commandToken[0] && !strcmp(pending.commandToken, commandReport)) commandReport[0] = '\0';
       if (job.boot) bootPending = false;
       const bool cycleStatus = isMaintenanceStatus(job);
       acknowledgeReceipts(reply);
@@ -379,6 +443,65 @@ void handleReply(const Reply& reply, uint32_t now) {
       serverActiveMask = reply.activeMask;
       serverFaultMask = reply.serverFaultMask;
       serverFaultKnownMask = reply.serverFaultKnownMask;
+      if (reply.weightCheckKnownMask & (1U << activeLocker)) {
+        weight::setEnabled(((reply.weightCheckMask >> activeLocker) & 1U) != 0);
+      }
+      const bool commandForThisBay = reply.commandLocker[0] && !strcmp(reply.commandLocker, ACTIVE_LOCKER_ID);
+      if (reply.hasCommand && reply.commandKind[0] && strcmp(reply.commandToken, lastCommandToken)) {
+        if (!commandForThisBay) {
+          // A command addressed to another bay must never touch this controller's locker.
+          Serial.printf("command %s ignored (target %s)\n", reply.commandKind, reply.commandLocker);
+        } else {
+        strlcpy(lastCommandToken, reply.commandToken, sizeof(lastCommandToken));
+        strlcpy(commandReport, reply.commandToken, sizeof(commandReport));
+        strlcpy(commandReportKind, reply.commandKind, sizeof(commandReportKind));
+        commandReportOk = false;
+        commandCalFactor = 0;
+        bool reportNow = true;
+        if (!strcmp(reply.commandKind, "open")) {
+          // Portal fallback for a failed reader: run the same staff-supervised "anytime"
+          // maintenance cycle as a staff card tap (no session, no breach, no countdown).
+          // The command token becomes the maintenance access id the server matches on.
+          // Fail closed exactly like startAnytime(): this report must show a healthy,
+          // closed, idle bay, and no conflicting state may exist before the pulse.
+          const uint8_t bayBit = 1U << activeLocker;
+          const bool ready = serverStateKnown && !bootPending && !job.boot && !ambiguousScan &&
+              !onlineCyclePending && !awaitingSessionReconciliation && !maintenance &&
+              !journal.fault && !journal.halted && !journal.session[0] && !journal.count &&
+              !(serverActiveMask & bayBit) && !(reply.activeMask & bayBit) &&
+              !(reply.inspectMask & bayBit) && (reply.serverFaultKnownMask & bayBit) &&
+              !(reply.serverFaultMask & bayBit) && physicallyLocked() && !relayOn &&
+              !anytimeId[0] && !maintenanceStatusCount && storageReady;
+          if (ready) {
+            ++hazardGeneration;
+            strlcpy(anytimeId, reply.commandToken, sizeof(anytimeId));
+            onlineCyclePending = true;
+            anytimeOpened = false;
+            anytimeAt = now;
+            relayAt = now + MAX_UNLOCK_MS;
+            relay(true);
+            notice(now, "Staff maintenance", "Open locker", 1800, 300);
+            commandReportOk = true;
+          }
+        } else if (!strcmp(reply.commandKind, "tare") || !strcmp(reply.commandKind, "calibrate")) {
+          // The HX711 conversion may already have been consumed by tick(): queue the
+          // request and let a later tick sample it (see weight::takeResult below).
+          const bool accepted = !strcmp(reply.commandKind, "tare")
+              ? weight::requestTare() : weight::requestCalibrate(reply.commandGrams);
+          if (accepted) {
+            strlcpy(deferredCommandToken, reply.commandToken, sizeof(deferredCommandToken));
+            strlcpy(deferredCommandKind, reply.commandKind, sizeof(deferredCommandKind));
+            commandReport[0] = '\0';  // reported once a later tick takes the sample
+            reportNow = false;
+            Serial.printf("command %s queued\n", reply.commandKind);
+          } else {
+            commandReportOk = false;
+          }
+        }
+        if (reportNow) Serial.printf("command %s -> %s\n", reply.commandKind, commandReportOk ? "ok" : "refused");
+        lastHeartbeat = now - HEARTBEAT_MS;
+        }
+      }
       serverBayState = reply.bayStates[activeLocker];
       serverStateAt = now;
       ambiguousScan = false;
@@ -389,7 +512,11 @@ void handleReply(const Reply& reply, uint32_t now) {
           now - submittedAt < HEARTBEAT_MS) {
         if (clearInspection(nullptr, now)) return;
       }
-      awaitingSessionReconciliation = clearance.uid[0] && (reply.activeMask & (1U << activeLocker));
+      // Only a session the controller does not own is a mismatch. A session created
+      // by this device's own grant is expected, even while a clearance receipt is
+      // still waiting for acknowledgement, so it must not latch a fault.
+      awaitingSessionReconciliation = clearance.uid[0] && !journal.session[0] &&
+          (reply.activeMask & (1U << activeLocker));
       if (!journal.fault && !awaitingSessionReconciliation && (reply.inspectMask & (1U << activeLocker))) {
         fault("Server requests inspection");
       }
@@ -411,6 +538,13 @@ void handleReply(const Reply& reply, uint32_t now) {
     }
   } else {
     if (pendingHazardGeneration != hazardGeneration || journal.fault || journal.halted) return;
+    if (reply.outcome == Outcome::Deny) {
+      if (reply.line1[0]) strlcpy(denyTop, reply.line1, sizeof(denyTop));
+      if (reply.line2[0]) strlcpy(denyBottom, reply.line2, sizeof(denyBottom));
+      denyUntil = now + DENY_HOLD_MS;
+      return;
+    }
+    denyUntil = 0;
     if (reply.line1[0]) strlcpy(line1, reply.line1, sizeof(line1));
     if (reply.line2[0]) strlcpy(line2, reply.line2, sizeof(line2));
     if (reply.locker != activeLocker || now - scanAt >= SCAN_MAX_AGE_MS) return;
@@ -419,7 +553,10 @@ void handleReply(const Reply& reply, uint32_t now) {
       return;
     }
     if (reply.outcome != Outcome::Grant) return;
-    if (!physicallyLocked() || relayOn || anytimeId[0] || maintenanceStatusCount || journal.count || journal.session[0] ||
+    // An unopened authorisation may be replaced: the first pulse can miss a stiff
+    // lock and the operator taps again. Once the door opened, the cycle is owned.
+    if (!physicallyLocked() || relayOn || anytimeId[0] || maintenanceStatusCount || journal.count ||
+        (journal.session[0] && sessionOpen) ||
         now - submittedAt >= AUTHORIZATION_WINDOW_MS ||
         !strcmp(journal.pulsedEvent, job.event)) return;
     // Commit replay guard and uncertain-cycle marker BEFORE energizing relay.
@@ -507,8 +644,9 @@ void tapMaintenance(const char* uid, uint32_t now) {
     notice(now, "Close door first", "Tap staff card", 3000, 1200);
   } else if (!storageReady || activeLocker == NO_LOCK || sessionOpen) {
     notice(now, "Inspection required", "Check controller", 3000, 1200);
-  } else if (maintenance) {
-    if (!relayOn) clearInspection(uid, now);
+  } else if (!relayOn && clearInspection(uid, now)) {
+    // A verified staff card clears the latch immediately: no relay pulse and no
+    // inspection window. The clearance receipt still carries the staff UID.
   } else if (!relayOn) {
     // A maintenance pulse has no access session and must survive reset fail-closed.
     if (!save()) return;
@@ -527,13 +665,20 @@ void tapMaintenance(const char* uid, uint32_t now) {
 void pollCard(uint32_t now, bool recovering) {
   if (!readerReady || now - lastRfid < RFID_POLL_MS) return;
   lastRfid = now;
-  if (!reader.PICC_IsNewCardPresent() || !reader.PICC_ReadCardSerial()) return;
+  if (!reader.PICC_IsNewCardPresent()) {
+    cardReleased = true;
+    return;
+  }
+  if (!reader.PICC_ReadCardSerial()) return;
   char uid[UID_SIZE]{};
   if (reader.uid.size == 4 || reader.uid.size == 7 || reader.uid.size == 10) {
     for (uint8_t i = 0; i < reader.uid.size; ++i) snprintf(uid + i * 2, 3, "%02X", reader.uid.uidByte[i]);
   }
   reader.PICC_HaltA();
   reader.PCD_StopCrypto1();
+  // The same card still in the field must not fire a second unlock.
+  if (!cardReleased) return;
+  cardReleased = false;
   if (recovering) {
     tapMaintenance(uid, now);
   } else if (uid[0] && (WiFi.status() != WL_CONNECTED || (maintenanceStatusCount && serverUnreachable))) {
@@ -548,9 +693,11 @@ void pollCard(uint32_t now, bool recovering) {
 }
 
 bool canScan() {
+  // A session that is authorized but has not opened the door may be re-tapped: the
+  // first pulse can miss a stiff lock, and the operator needs to retry immediately.
   return !bootPending && !maintenance && !anytimeId[0] && !awaitingSessionReconciliation &&
       !journal.fault && !journal.halted && physicallyLocked() && !relayOn &&
-      !journal.session[0] && !journal.count && !ambiguousScan;
+      (!journal.session[0] || !sessionOpen) && !journal.count && !ambiguousScan;
 }
 
 void schedule(uint32_t now) {
@@ -597,10 +744,103 @@ void schedule(uint32_t now) {
   if (canScan()) pollCard(now, false);
 }
 
+// ---------------------------------------------------------------------------
+// OLED layout helpers (128 x 64, monochrome)
+// ---------------------------------------------------------------------------
+uint8_t drawCentered(const char* text, const uint8_t* font, uint8_t baseline) {
+  display.setFont(font);
+  uint8_t width = static_cast<uint8_t>(display.getUTF8Width(text));
+  display.drawStr(width < 128 ? (128 - width) / 2 : 0, baseline, text);
+  return width;
+}
+
+// 15 px tall title; falls back to the narrower bold face for long strings.
+void drawTitle(const char* text, uint8_t baseline) {
+  display.setFont(u8g2_font_9x15B_tf);
+  if (display.getUTF8Width(text) <= 124) { drawCentered(text, u8g2_font_9x15B_tf, baseline); return; }
+  display.setFont(u8g2_font_7x13B_tf);
+  if (display.getUTF8Width(text) <= 124) { drawCentered(text, u8g2_font_7x13B_tf, baseline - 1); return; }
+  drawCentered(text, u8g2_font_6x10_tf, baseline - 3);
+}
+
+// Status bar: inverted band with the locker id, product name and Wi-Fi bars.
+void drawHeader() {
+  bool online = WiFi.status() == WL_CONNECTED;
+  display.setDrawColor(1);
+  display.drawRBox(0, 0, 128, 13, 3);
+  display.setDrawColor(0);
+  display.setFont(u8g2_font_7x13B_tf);
+  display.drawStr(4, 11, ACTIVE_LOCKER_ID);
+  display.setFont(u8g2_font_5x7_tf);
+  display.drawStr(27, 10, "SMART LOCKER");
+  static const uint8_t heights[4] = {3, 5, 7, 9};
+  for (uint8_t i = 0; i < 4; ++i) {
+    if (online || i == 0) display.drawBox(111 + i * 4, 11 - heights[i], 3, heights[i]);
+  }
+  if (!online) {
+    display.drawLine(107, 1, 125, 12);
+    display.drawLine(125, 1, 107, 12);
+  }
+  display.setDrawColor(1);
+}
+
+// Alert band: inverted background on the "on" phase, outline on the "off"
+// phase, so the whole strip pulses. fastBlink is the breach cadence.
+void drawBand(const char* text, bool fastBlink, uint32_t now) {
+  bool on = ((now / (fastBlink ? 320U : 700U)) & 1U) == 0;
+  if (on) {
+    display.setDrawColor(1);
+    display.drawRBox(0, 15, 128, 30, 4);
+    display.setDrawColor(0);
+  } else {
+    display.setDrawColor(1);
+    display.drawRFrame(0, 15, 128, 30, 4);
+  }
+  display.setFont(fastBlink ? u8g2_font_9x15B_tf : u8g2_font_7x13B_tf);
+  uint8_t width = static_cast<uint8_t>(display.getUTF8Width(text));
+  if (width > 124) {
+    display.setFont(u8g2_font_6x10_tf);
+    width = static_cast<uint8_t>(display.getUTF8Width(text));
+    display.drawStr((128 - width) / 2, 36, text);
+  } else {
+    display.drawStr((128 - width) / 2, fastBlink ? 38 : 36, text);
+  }
+  display.setDrawColor(1);
+}
+
+// Circular countdown for the open-door window: only the thick progress arc is
+// drawn (no thin track ring), shrinking clockwise from 12 o'clock, with the
+// seconds left in the centre.
+void drawCountdownRing(uint8_t seconds, float fraction) {
+  const uint8_t cx = 64, cy = 34, r = 17, thickness = 4;
+  int sweep = static_cast<int>(fraction * 255.0f);
+  if (sweep >= 255) {
+    for (uint8_t t = 0; t < thickness; ++t) display.drawCircle(cx, cy, r - t);
+  } else if (sweep > 0) {
+    int end = 64 - sweep;  // 64 = 12 o'clock; angles grow counter-clockwise
+    for (uint8_t t = 0; t < thickness; ++t) {
+      uint8_t radius = r - t;
+      if (end >= 0) {
+        display.drawArc(cx, cy, radius, static_cast<uint8_t>(end), 64);
+      } else {
+        display.drawArc(cx, cy, radius, 0, 64);
+        display.drawArc(cx, cy, radius, static_cast<uint8_t>(end + 256), 255);
+      }
+    }
+  }
+  char text[6];
+  snprintf(text, sizeof(text), "%u", seconds);
+  display.setFont(u8g2_font_10x20_tf);
+  uint8_t width = static_cast<uint8_t>(display.getUTF8Width(text));
+  display.drawStr((128 - width) / 2, cy + 7, text);
+}
+
 void screenAndSound(uint32_t now) {
   bool alarm = (breach && !maintenance) || weight::warning();
   bool showingNotice = now - noticeAt < noticeDuration;
-  bool timedDoor = unlocked && (sessionOpen || anytimeOpened && anytimeId[0]);
+  // Only session cycles keep the 30 s close-the-door countdown. Staff maintenance
+  // (card tap or portal open) is untimed: no ring, no ajar alarm, no reminder beeps.
+  bool timedDoor = unlocked && sessionOpen;
   bool ajar = timedDoor && now - openedAt >= DOOR_AJAR_MS;
   uint16_t frequency = 0;
   if (showingNotice) frequency = noticeTone;
@@ -614,40 +854,55 @@ void screenAndSound(uint32_t now) {
   if (!displayReady || now - lastDisplay < 200) return;
   lastDisplay = now;
   display.clearBuffer();
-  display.setFont(u8g2_font_6x10_tf);
-  display.drawStr(0, 10, WiFi.status() == WL_CONNECTED ? "Wi-Fi connected" : "Wi-Fi offline");
-  if (showingNotice && noticeTop) {
-    display.drawStr(0, 26, noticeTop);
-    if (noticeBottom) display.drawStr(0, 40, noticeBottom);
-  } else if (maintenance) {
-    display.drawStr(0, 26, "Staff maintenance");
-    display.drawStr(0, 40, maintenanceOpened ? "Close to confirm" : "Inspect or tap again");
-    char remaining[22];
-    snprintf(remaining, sizeof(remaining), "%lu s remaining", static_cast<unsigned long>((MAINTENANCE_MS - (now - maintenanceAt) + 999) / 1000));
-    display.drawStr(0, 60, remaining);
-  } else if (anytimeId[0]) {
-    display.drawStr(0, 26, "Staff Maintenance");
-    display.drawStr(0, 40, weight::warning() ? "WEIGHT WARNING!" : anytimeOpened ? "Close door" : "Open locker");
-  } else if (awaitingSessionReconciliation) {
-    display.drawStr(0, 26, "Inspection required");
-    display.drawStr(0, 40, "Check server session");
-  } else if (breach) {
-    if ((now / 500) % 2 == 0) display.drawStr(0, 30, "BREACH!");
-    display.drawStr(0, 45, "Staff tap to clear");
-  } else if (weight::warning()) display.drawStr(0, 30, "WEIGHT WARNING!");
-  else if (journal.fault || journal.halted) {
-    display.drawStr(0, 26, "Inspection required");
-    display.drawStr(0, 40, "Tap staff card");
-  }
-  else {
-    display.drawStr(0, 26, line1);
-    display.drawStr(0, 40, line2);
-  }
+  display.setDrawColor(1);
+  drawHeader();
+
   if (timedDoor) {
-    char text[22];
-    uint32_t elapsed = now - openedAt;
-    snprintf(text, sizeof(text), "Close in %lu s", static_cast<unsigned long>(elapsed >= DOOR_AJAR_MS ? 0 : (DOOR_AJAR_MS - elapsed + 999) / 1000));
-    display.drawStr(0, 60, ajar ? "LOCK AJAR!" : text);
+    if (ajar) {
+      bool flash = ((now / 300) & 1) == 0;
+      if (flash) {
+        display.drawBox(0, 16, 128, 43);
+        display.setDrawColor(0);
+      }
+      drawCentered("LOCK AJAR!", u8g2_font_9x15B_tf, 38);
+      drawCentered("Close the door", u8g2_font_6x10_tf, 55);
+      display.setDrawColor(1);
+    } else {
+      uint32_t elapsed = now - openedAt;
+      uint32_t left = elapsed >= DOOR_AJAR_MS ? 0 : DOOR_AJAR_MS - elapsed;
+      uint8_t seconds = static_cast<uint8_t>((left + 999) / 1000);
+      drawCountdownRing(seconds, static_cast<float>(left) / static_cast<float>(DOOR_AJAR_MS));
+      drawCentered("Close the door", u8g2_font_6x10_tf, 62);
+    }
+  } else if (showingNotice && noticeTop) {
+    drawTitle(noticeTop, 36);
+    if (noticeBottom) drawCentered(noticeBottom, u8g2_font_6x10_tf, 53);
+  } else if (maintenance) {
+    drawCentered("Staff Maintenance", u8g2_font_7x13B_tf, 28);
+    drawCentered(maintenanceOpened ? "Close to confirm" : "Inspect or tap again", u8g2_font_6x10_tf, 42);
+    uint32_t left = now - maintenanceAt >= MAINTENANCE_MS ? 0 : MAINTENANCE_MS - (now - maintenanceAt);
+    char remaining[12];
+    snprintf(remaining, sizeof(remaining), "%lu s", static_cast<unsigned long>((left + 999) / 1000));
+    drawCentered(remaining, u8g2_font_10x20_tf, 62);
+  } else if (anytimeId[0]) {
+    drawCentered("Staff Maintenance", u8g2_font_7x13B_tf, 28);
+    drawTitle(weight::warning() ? "WEIGHT WARNING!" : anytimeOpened ? "Close door" : "Open locker", 50);
+  } else if (awaitingSessionReconciliation) {
+    drawBand("Inspection required", false, now);
+    drawCentered("Check server session", u8g2_font_6x10_tf, 58);
+  } else if (breach) {
+    drawBand("BREACH!", true, now);
+    drawCentered("Staff tap to clear", u8g2_font_6x10_tf, 58);
+  } else if (weight::warning()) {
+    drawBand("WEIGHT WARNING", true, now);
+    drawCentered("Check load weight", u8g2_font_6x10_tf, 58);
+  } else if (journal.fault || journal.halted) {
+    drawBand("Inspection required", false, now);
+    drawCentered("Tap staff card", u8g2_font_6x10_tf, 58);
+  } else {
+    bool denied = denyUntil && static_cast<int32_t>(now - denyUntil) < 0;
+    drawTitle(denied ? denyTop : line1, 36);
+    drawCentered(denied ? denyBottom : line2, u8g2_font_6x10_tf, 53);
   }
   display.sendBuffer();
 }
@@ -656,6 +911,7 @@ void screenAndSound(uint32_t now) {
 void start() {
   Serial.begin(115200);
   Serial.printf("[BOOT] reset_reason=%d\n", static_cast<int>(esp_reset_reason()));
+  Serial.printf("[BOOT] firmware v%s\n", FIRMWARE_VERSION);
   Serial.println("[BOOT] 1/5 GPIO");
   Serial.flush();
   // Arduino-ESP32 3.x digitalWrite requires pinMode first. Preload the latch directly.
@@ -669,6 +925,11 @@ void start() {
   Serial.flush();
   for (uint8_t i = 0; i < LOCK_COUNT; ++i) if (!strcmp(ACTIVE_LOCKER_ID, codes[i])) activeLocker = i;
   storageReady = store.begin("bench-lock", false);
+  if (storageReady) {
+    String why = store.getString("fault-why", "(none)");
+    strlcpy(faultWhy, why.c_str(), sizeof(faultWhy));
+    if (journal.fault) Serial.printf("[BOOT] persisted fault: %s\n", faultWhy);
+  }
   receiptsReady = storageReady;
   if (receiptsReady && store.isKey("maint-receipts")) {
     ReceiptQueue loaded{};
@@ -725,10 +986,15 @@ void start() {
   if (!storageReady || activeLocker == NO_LOCK || journal.session[0]) journal.fault = true;
   // Never resume an authorization or infer a close from a boot-time switch level.
   save();
+  if (storageReady && !journal.fault) {
+    // No latch after boot: drop any reason left over from a fault cleared earlier.
+    strlcpy(faultWhy, "(none)", sizeof(faultWhy));
+    store.putString("fault-why", faultWhy);
+  }
 
   Serial.println("[BOOT] 3/5 peripherals: MFRC522");
   Serial.flush();
-  if (SPI.begin(18, 19, 23, SS_PIN)) {
+  if (SPI.begin(SPI_SCK_PIN, SPI_MISO_PIN, SPI_MOSI_PIN, SS_PIN)) {
     reader.PCD_Init();  // MFRC522 1.4.12 bounds the reset wait to 150 ms.
     uint8_t version = reader.PCD_ReadRegister(MFRC522::VersionReg);
     readerReady = version != 0x00 && version != 0xff;
@@ -767,6 +1033,17 @@ void start() {
     if (!WiFi.setTxPower(WIFI_POWER_15dBm)) Serial.println("[BOOT] Wi-Fi TX power cap failed");
     Serial.println("[BOOT] requesting Wi-Fi connection");
     Serial.flush();
+    if (USE_STATIC_IP) {
+      IPAddress address, gateway, subnet, dns;
+      if (address.fromString(STATIC_IP) && gateway.fromString(STATIC_GATEWAY) &&
+          subnet.fromString(STATIC_SUBNET) && dns.fromString(STATIC_DNS) &&
+          WiFi.config(address, gateway, subnet, dns)) {
+        Serial.printf("[BOOT] static IP %s\n", STATIC_IP);
+      } else {
+        Serial.println("[BOOT] static IP rejected; using DHCP");
+      }
+      Serial.flush();
+    }
     if (WiFi.begin(WIFI_SSID, WIFI_PASSWORD) == WL_CONNECT_FAILED) {
       Serial.println("[BOOT] Wi-Fi connection start failed");
     }
@@ -786,12 +1063,24 @@ void tick() {
     notice(now, "Inspection required", "Tap staff card", 3000, 800);
   }
   monitorLock(now);
-  if (anytimeId[0] && !anytimeOpened && now - anytimeAt >= AUTHORIZATION_WINDOW_MS && physicallyLocked()) {
+  if (anytimeId[0] && !anytimeOpened && !relayOn && physicallyLocked() &&
+      static_cast<int32_t>(now - relayAt) >= MAINTENANCE_GRACE_MS) {
     anytimeId[0] = '\0';
     onlineCyclePending = false;
     lastHeartbeat = now - HEARTBEAT_MS;
   }
   weight::tick(switchReady && !unlocked);
+  bool weightOk = false;
+  float weightFactor = 0;
+  if (weight::takeResult(weightOk, weightFactor) && deferredCommandToken[0]) {
+    strlcpy(commandReport, deferredCommandToken, sizeof(commandReport));
+    strlcpy(commandReportKind, deferredCommandKind, sizeof(commandReportKind));
+    commandReportOk = weightOk;
+    commandCalFactor = weightOk ? weightFactor : 0;
+    deferredCommandToken[0] = '\0';
+    lastHeartbeat = now - HEARTBEAT_MS;
+    Serial.printf("command %s -> %s\n", commandReportKind, weightOk ? "ok" : "refused");
+  }
   if (!anytimeId[0] && (journal.fault || journal.halted || maintenance)) pollCard(now, true);
   if (journal.session[0] && !sessionOpen && !journal.fault && now - authorizedAt >= AUTHORIZATION_WINDOW_MS) {
     journal.session[0] = '\0';
@@ -801,7 +1090,20 @@ void tick() {
     char command = Serial.read();
     if (command == 'p') {
       Serial.printf("locker=%s unlocked=%d pending=%u fault=%d halted=%d\n", ACTIVE_LOCKER_ID, unlocked, journal.count, journal.fault, journal.halted);
+      Serial.printf("fault_reason=%s\n", lastFault);
+      Serial.printf("wifi=%d ssid=%s ip=%s rssi=%d\n", static_cast<int>(WiFi.status()),
+          WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), static_cast<int>(WiFi.RSSI()));
+      Serial.printf("firmware=%s\n", FIRMWARE_VERSION);
+      Serial.printf("bssid=%s channel=%d\n", WiFi.BSSIDstr().c_str(), static_cast<int>(WiFi.channel()));
       weight::print();
+    } else if (command == 'w') {
+      int found = WiFi.scanNetworks(false, true);
+      Serial.printf("scan=%d\n", found);
+      for (int i = 0; i < found; ++i) {
+        Serial.printf("  '%s' rssi=%d ch=%d bssid=%s%s\n", WiFi.SSID(i).c_str(), static_cast<int>(WiFi.RSSI(i)),
+            static_cast<int>(WiFi.channel(i)), WiFi.BSSIDstr(i).c_str(), WiFi.SSID(i).length() ? "" : " (hidden)");
+      }
+      WiFi.scanDelete();
     } else if (command == 'c' && switchReady && !unlocked && !journal.session[0]) weight::clear();
   }
   if (WiFi.status() != WL_CONNECTED && now - lastWifi >= WIFI_RECONNECT_MS) {

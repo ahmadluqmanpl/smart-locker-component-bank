@@ -1,3 +1,9 @@
+{% if ready_pickups %}
+<div class="notice pickup-reminder" role="status">
+  <strong>Ready for pickup:</strong>
+  {% for order, code in ready_pickups %}<a href="{{ url_for('portal.detail', identity=order.id) }}">{{ order.public_reference }} — Locker <strong>{{ code }}</strong></a>{% if not loop.last %} · {% endif %}{% endfor %}
+</div>
+{% endif %}
 <form method="get" class="filters card data-catalogue-filters">{{ input('q', 'Search specifications', value=request.args.get('q',''), required=false) }}<label>Category<select name="category"><option value="">All categories</option>{% for c in categories %}<option {% if request.args.get('category') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label><label>Subcategory<select name="subcategory"><option value="">All subcategories</option>{% for c in subcategories %}<option {% if request.args.get('subcategory') == c %}selected{% endif %}>{{ c }}</option>{% endfor %}</select></label><label class="check"><input type="checkbox" name="available" value="1" {% if request.args.get('available') %}checked{% endif %}>Available only</label><div class="catalogue-filter-actions"><button>Filter</button><a class="button secondary-link" href="{{ url_for('portal.catalogue') }}">Clear filters</a></div></form>
 <p class="muted">{{ pagination.total }} components{% if pagination.pages %} · Page {{ pagination.page }} of {{ pagination.pages }}{% endif %}</p>
 {% from 'data-macros.html' import badge %}

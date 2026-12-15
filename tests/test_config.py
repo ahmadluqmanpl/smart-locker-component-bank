@@ -123,3 +123,10 @@ def test_development_can_use_sqlite_and_mailpit(production_env):
     assert app.config['SMTP_HOST'] == 'mailpit'
     with app.app_context():
         assert db.engine.dialect.name == 'sqlite'
+
+
+def test_auth_rate_limit_accepts_a_plain_count_or_the_legacy_form():
+    from app.config import _rate_limit
+
+    assert _rate_limit('10/minute') == 10
+    assert _rate_limit(' 7 ') == 7

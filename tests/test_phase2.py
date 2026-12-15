@@ -54,6 +54,8 @@ def checkout_fields(client, lecturer, **overrides):
 
 def test_login_cart_checkout_post_flow(app, setup):
     student, lecturer, staff, component = setup
+    student.rfid_uid = 'AABBCCDD'
+    db.session.commit()
     client = app.test_client()
     assert client.post('/login', data={'csrf_token': csrf(client), 'email': student.email, 'password': 'test-password-123'}).status_code == 302
     assert client.post('/student/cart', data={'csrf_token': csrf(client, '/student/cart'), 'component_id': component.id, 'quantity': 2}).status_code == 302
@@ -79,7 +81,7 @@ def test_email_rules(app, role, email, identity, expected):
 def test_verification_registration_single_use(app):
     client = app.test_client()
     token = csrf(client, '/register')
-    response = client.post('/register', data=dict(csrf_token=token, role='student', email=' NEW@student.utem.edu.my ', institutional_id='NEW', full_name='New Student', password='test-password-123', consent='yes'))
+    response = client.post('/register', data=dict(csrf_token=token, role='student', email=' NEW@student.utem.edu.my ', institutional_id='NEW', full_name='New Student', password='test-password-123', password_confirm='test-password-123', consent='yes'))
     assert response.status_code == 302
     user = db.session.execute(db.select(User).filter_by(email='new@student.utem.edu.my')).scalar_one()
     assert not user.email_verified_at
@@ -95,14 +97,15 @@ def test_verification_registration_single_use(app):
     token = csrf(client, path)
     assert client.post(path, data={'csrf_token': token}).status_code == 302
     assert user.email_verified_at
-    client.get('/login/student')
+    client.get('/login')
     unavailable = client.get(path)
     assert unavailable.status_code == 400
-    assert b'<form' not in unavailable.data
-    replay = client.post(path, data={'csrf_token': token})
+    assert b'Confirm email verification' not in unavailable.data
+    # Verification starts a fresh session, so the replay needs the new CSRF token.
+    replay = client.post(path, data={'csrf_token': csrf(client, '/login')})
     assert replay.status_code == 400
     assert b'This link is invalid, expired, or already used.' in replay.data
-    assert replay.data == unavailable.data
+    assert b'This link is invalid, expired, or already used.' in unavailable.data
 
 
 def test_expired_verification(app):
@@ -195,7 +198,13 @@ def test_rbac_csrf_ownership_and_toggle(app, setup):
     assert client.get('/lecturer').status_code == 403
     signed(client, student)
     assert lecturer.email.encode() not in client.get('/student/cart').data
-    assert client.post('/register', data={'csrf_token': csrf(client, '/register'), 'role': 'staff'}).status_code == 403
+    response = client.post('/register', data={'csrf_token': csrf(client, '/register'), 'role': 'staff',
+                                               'full_name': 'Sneaky Staff', 'institutional_id': 'X1',
+                                               'email': 'sneaky@example.com', 'password': 'test-password-123',
+                                               'password_confirm': 'test-password-123',
+                                               'consent': 'yes'})
+    assert response.status_code == 400
+    assert db.session.scalar(db.select(User).filter_by(email='sneaky@example.com')) is None
 
 
 def test_portal_rendering_and_filters(app, setup):
@@ -243,14 +252,15 @@ def test_staff_account_rfid_scope(app, setup):
         path = '/staff/accounts?role=' + user.role.value
         page = client.get(path)
         assert page.status_code == 200
-        assert (b'name="rfid_uid"' in page.data) == (user != lecturer)
-        uid = 'AABBCCDD' if user != staff else '11223344'
-        response = client.post(f'/staff/accounts/{user.id}/rfid', data={
-            'csrf_token': csrf(client, path), 'action': 'bind', 'rfid_uid': uid,
-        })
-        assert response.status_code == (400 if user == lecturer else 302)
-        db.session.refresh(user)
-        assert user.rfid_uid == (None if user == lecturer else uid)
+        assert (b'data-rfid-row' in page.data) == (user != lecturer)
+        assert b'name="rfid_uid"' not in page.data
+    # Manual UID entry is gone: the old bind POST is rejected; taps do the linking.
+    response = client.post(f'/staff/accounts/{student.id}/rfid', data={
+        'csrf_token': csrf(client, '/staff/accounts?role=student'), 'action': 'bind', 'rfid_uid': 'AABBCCDD',
+    })
+    assert response.status_code == 400
+    db.session.refresh(student)
+    assert student.rfid_uid is None
 
 
 def test_outbox_after_commit_retry_and_templates(app, setup):

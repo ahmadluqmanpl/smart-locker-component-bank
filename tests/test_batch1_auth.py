@@ -8,14 +8,14 @@ from app.services.notifications import reset_secret, verification_secret
 from tests.test_phase2 import csrf, setup, signed
 
 
-@pytest.mark.parametrize('user_index,destination', [(0, '/catalogue'), (1, '/lecturer'), (2, '/staff')])
-def test_change_password_returns_to_signed_in_role(app, setup, user_index, destination):
+@pytest.mark.parametrize('user_index', [0, 1, 2])
+def test_change_password_returns_to_account(app, setup, user_index):
     user = setup[user_index]
     client = app.test_client()
     signed(client, user)
     path = '/account/password?next=https://example.org/'
     html = client.get(path).get_data(as_text=True)
-    assert f'<a href="{destination}">Back to ' in html
+    assert '<a href="/account">Back to Account' in html
     assert 'Back to login' not in html
     token = csrf(client, path)
 
@@ -27,7 +27,7 @@ def test_change_password_returns_to_signed_in_role(app, setup, user_index, desti
     })
 
     assert response.status_code == 302
-    assert response.location == destination
+    assert response.location == '/account'
     assert user.check_password('new-password-123')
     landing = client.get(response.location)
     assert landing.status_code == 200
@@ -36,30 +36,23 @@ def test_change_password_returns_to_signed_in_role(app, setup, user_index, desti
         assert session['user_id'] == user.id
 
 
-@pytest.mark.parametrize('role', ['student', 'lecturer', 'staff'])
-def test_guest_forgot_password_back_link_keeps_role(app, role):
+def test_guest_account_links_are_role_neutral(app):
     client = app.test_client()
-    login = client.get(f'/login/{role}').get_data(as_text=True)
-    assert f'href="/forgot-password?role={role}"' in login
-    forgot = client.get(f'/forgot-password?role={role}').get_data(as_text=True)
-    assert f'<a href="/login/{role}">Back to login</a>' in forgot
-
-
-@pytest.mark.parametrize('role', ['student', 'lecturer'])
-def test_guest_register_and_resend_back_links_keep_role(app, role):
-    client = app.test_client()
-    login = client.get(f'/login/{role}').get_data(as_text=True)
-    assert f'href="/verification/resend?role={role}"' in login
-    for path in (f'/register/{role}', f'/verification/resend?role={role}'):
+    login = client.get('/login').get_data(as_text=True)
+    assert 'href="/forgot-password"' in login
+    assert 'href="/verification/resend"' in login
+    assert 'href="/register"' in login
+    forgot = client.get('/forgot-password').get_data(as_text=True)
+    assert '<a href="/login">Back to login</a>' in forgot
+    for path in ('/register', '/verification/resend'):
         html = client.get(path).get_data(as_text=True)
-        assert f'<a href="/login/{role}">Back to login</a>' in html
-
-
-def test_invalid_recovery_role_uses_generic_login_link(app):
-    client = app.test_client()
-    for path in ('/forgot-password', '/verification/resend'):
-        html = client.get(path, query_string={'role': 'https://example.org/'}).get_data(as_text=True)
         assert '<a href="/login">Back to login</a>' in html
+
+
+def test_forgot_password_still_ignores_any_role_query(app):
+    client = app.test_client()
+    forgot = client.get('/forgot-password?role=staff').get_data(as_text=True)
+    assert '<a href="/login">Back to login</a>' in forgot
 
 
 @pytest.mark.parametrize('kind,request_path,token_prefix,secret_for,model,recovery_label', [
@@ -82,7 +75,7 @@ def test_token_pages_use_role_only_for_current_tokens(
     token = db.session.scalar(db.select(model))
     response = client.get(path + '?role=staff')
     assert response.status_code == 200
-    assert b'<a href="/login/lecturer">Back to login</a>' in response.data
+    assert b'<a href="/login">Back to login</a>' in response.data
     assert user.email.encode() not in response.data
     assert token.used_at is None
     assert client.head(path).status_code == 200
@@ -122,20 +115,23 @@ def test_registration_validation_preserves_only_safe_fields(app):
     path = '/register'
     data = dict(csrf_token=csrf(client, path), role='lecturer', full_name='A < B',
                 institutional_id='LT123', email='EXAMPLE@utem.edu.my', consent='yes',
-                password='Short1!', current_password='not-for-display')
+                password='Short1!', password_confirm='Short1!', current_password='not-for-display')
     response = client.post(path, data=data)
     assert response.status_code == 400
     assert b'value="A &lt; B"' in response.data
     assert b'value="LT123"' in response.data
     assert b'value="example@utem.edu.my"' in response.data
-    assert b'value="lecturer" selected' in response.data
     assert b'checked required' in response.data
-    assert b'<a href="/login/lecturer">Back to login</a>' in response.data
+    assert b'<a href="/login">Back to login</a>' in response.data
     assert b'Short1!' not in response.data and b'not-for-display' not in response.data
     assert b'minlength="8" maxlength="256"' in response.data
     assert client.post(path, data=dict(data, password='x' * 257)).status_code == 400
     assert client.post(path, data=dict(data, password='Lect123!', consent='')).status_code == 400
-    assert client.post(path, data=dict(data, password='Lect123!')).location == '/login/lecturer'
+    mismatch = client.post(path, data=dict(data, password='Lect123!', password_confirm='Different1!'))
+    assert mismatch.status_code == 400
+    assert b'The passwords do not match' in mismatch.data
+    assert b'href="#auth-password-confirm"' in mismatch.data and b'id="auth-password-confirm-error"' in mismatch.data
+    assert client.post(path, data=dict(data, password='Lect123!', password_confirm='Lect123!')).location == '/login'
     user = db.session.scalar(db.select(User).filter_by(email='example@utem.edu.my'))
     assert user.check_password('Lect123!') and user.email_verified_at is None
 
@@ -165,7 +161,7 @@ def test_staff_creation_password_length_and_access(app, setup):
     assert user.check_password('Staff12!')
 
 
-@pytest.mark.parametrize('path,email', [('/login/student', 'abc@student.utem.edu.my'),
+@pytest.mark.parametrize('path,email', [('/login', 'abc@student.utem.edu.my'),
                                         ('/forgot-password?role=student', 'not-an-email'),
                                         ('/verification/resend?role=student', 'not-an-email')])
 def test_auth_validation_preserves_email_and_keeps_csrf(app, path, email):

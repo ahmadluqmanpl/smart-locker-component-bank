@@ -2,6 +2,7 @@ FTKEK Component Bank
 Hello {{ name }},
 {% block message %}{% endblock %}
 {% if payload.reference %}Request: {{ payload.reference }}{% endif %}
+{% if payload.locker %}Locker: {{ payload.locker }}{% endif %}
 {% if payload.reason %}Reason: {{ payload.reason }}{% endif %}
 {% if payload.ready_at %}Ready: {{ display_time(payload.ready_at) }}{% endif %}
 {% if payload.expires_at %}Expiry: {{ display_time(payload.expires_at) }}{% endif %}

@@ -1,10 +1,14 @@
 {% set reader_labels = {'online': 'Online', 'offline': 'Offline', 'busy': 'Busy', 'unavailable': 'Unavailable'} %}
 <section class="rfid-layout" aria-label="RFID card registration"
+         data-rfid-autostart="{{ '1' if enroll else '0' }}"
          data-rfid-status-url="{{ url_for('portal.student_rfid_status') }}"
          data-rfid-start-url="{{ url_for('portal.student_rfid_start') }}"
          data-rfid-cancel-url="{{ url_for('portal.student_rfid_cancel') }}">
   <section class="card rfid-card" aria-labelledby="rfid-registration-heading">
     <h2 id="rfid-registration-heading" tabindex="-1">Card registration</h2>
+    {% if enroll %}
+    <p class="badge success" role="status" data-rfid-enroll-banner>Email verified. Last step: go to the locker reader and tap your card.</p>
+    {% endif %}
     <dl class="rfid-details">
       <div class="rfid-detail"><dt>Your card</dt><dd id="rfid-card-state" data-rfid-card-state class="badge{{ ' success' if enrollment.registered else '' }}">{{ 'Registered' if enrollment.registered else 'Not registered' }}</dd></div>
       <div class="rfid-detail"><dt>Registration reader</dt><dd data-rfid-locker>{{ enrollment.locker_id or 'Not configured' }}</dd></div>

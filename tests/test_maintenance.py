@@ -143,13 +143,13 @@ def test_physical_receipt_waits_for_active_cycle_and_dedupes_across_event_ids(ri
     assert status(client, **report).get_json()['maintenance_clearance_id'] == receipt
     assert status(client, boot=True, event_id=identity, **report).get_json()['maintenance_clearance_id'] == receipt
     assert status(client, boot=True, event_id=deferred_event, **report).get_json()['maintenance_clearance_id'] == receipt
-    assert locker.inspection_fault  # Duplicate receipts never clear a later breach.
+    assert not locker.inspection_fault  # A secured bay releases the latch; duplicates cannot re-clear it.
     audit = db.session.query(AuditEvent).filter_by(action='MAINTENANCE_FAULT_CLEARED').one()
     assert audit.entity_reference == receipt and audit.actor_id == staff.id and audit.details == {'locker': 'L01'}
     assert not assignment.released_at and component.reserved_stock == 2
 
 
-def test_bad_physical_receipts_do_not_clear_latch(rig):
+def test_bad_physical_receipts_never_issue_clearance(rig):
     client, *_ = rig
     status(client, 'OPEN', fault=True)
     for kwargs in (dict(maintenance_clearance_id=str(uuid4())), dict(maintenance_cleared_uid=23),
@@ -157,5 +157,8 @@ def test_bad_physical_receipts_do_not_clear_latch(rig):
         assert status(client, **kwargs).status_code == 400
     data = status(client, maintenance_cleared_uid='AABBCCDD', maintenance_clearance_id=str(uuid4())).get_json()
     assert 'maintenance_clearance_id' not in data
-    assert db.session.query(Locker).filter_by(code='L01').one().inspection_fault
+    # A rejected receipt never issues a clearance. The secured bay releases the latch
+    # through the auto-clear path, which is audited separately.
+    assert not db.session.query(Locker).filter_by(code='L01').one().inspection_fault
     assert db.session.query(AuditEvent).filter_by(action='MAINTENANCE_FAULT_CLEARED').count() == 0
+    assert db.session.query(AuditEvent).filter_by(action='LOCKER_INSPECTION_AUTO_CLEARED').count() >= 1

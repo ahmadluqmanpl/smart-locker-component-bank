@@ -5,7 +5,7 @@ import pytest
 
 from app.extensions import db
 from app.models import (AccessSession, AuditEvent, DevicePresence, InventoryMovement, Locker,
-                        RFIDEnrollmentSession, Role, User, now)
+                        RFIDEnrollmentSession, Role, User)
 from app.services.presence import utc
 from tests.test_locker_operations import status
 from tests.test_phase2 import csrf, signed
@@ -180,10 +180,13 @@ def test_registered_card_collects_only_on_a_later_scan(rig, enrollment):
     assert order.status.value == 'COLLECTED' and component.reserved_stock == 0
 
 
-def test_enrollment_endpoints_require_csrf_and_student(rig, enrollment):
+def test_enrollment_endpoints_require_csrf_and_eligible_role(rig, enrollment):
     client, _, headers = enrollment
     for route in ('start', 'cancel', 'status'):
         assert client.post(f'{ROOT}/{route}', json={}).status_code == 400
-    signed(client, rig[3])
+    lecturer = db.session.scalar(db.select(User).filter_by(role=Role.LECTURER))
+    signed(client, lecturer)
     for route in ('start', 'cancel', 'status'):
         assert client.post(f'{ROOT}/{route}', headers=headers, json={}).status_code == 403
+    signed(client, rig[3])  # staff use the same tap-enrollment flow to link their card
+    assert client.post(f'{ROOT}/status', headers=headers, json={}).status_code == 200

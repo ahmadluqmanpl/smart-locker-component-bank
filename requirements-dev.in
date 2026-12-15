@@ -1,0 +1,7 @@
+# Source constraints for the test image (tests plus catalogue parsing).
+# requirements-dev.txt is generated from this file: edit here, then run
+# `pip-compile requirements-dev.in` (see AGENTS.md). Never hand-edit requirements-dev.txt.
+-r requirements.in
+pytest>=8,<10
+requests>=2.32,<3
+pdfplumber>=0.11,<0.12

@@ -1,0 +1,15 @@
+/* Account overview: two-up cards with a label/value grid and a tidy action row. */
+.account-grid {display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start}
+.account-grid .card {margin: 0}
+.account-facts {display: grid; grid-template-columns: max-content 1fr; gap: 10px 20px; margin: 16px 0 0; align-items: baseline}
+.account-facts dt {color: var(--muted); font-size: .8125rem; letter-spacing: .02em}
+.account-facts dd {margin: 0; font-weight: 500; overflow-wrap: anywhere}
+.account-facts dd .badge {font-weight: 500}
+.account-note {margin: 16px 0 0; font-size: .875rem}
+.account-actions {display: flex; flex-wrap: wrap; gap: 10px; margin-top: 20px}
+.account-actions a {display: inline-flex; align-items: center; min-height: 44px; padding: 10px 16px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); text-decoration: none}
+.account-actions a:hover {background: var(--subtle); color: var(--primary)}
+@media (width < 30em) {
+  .account-facts {grid-template-columns: 1fr; gap: 2px 0}
+  .account-facts dt {margin-top: 10px}
+}

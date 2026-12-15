@@ -1,14 +1,11 @@
 """Hardware transactions. Lock order: components, request, locker, assignment, sessions."""
-from datetime import timedelta, timezone
+from datetime import timedelta
 from flask import current_app
 from app.extensions import db
 from app.models import *
 from app.services.workflows import locked, movement, audit, record_borrowed_items
 from app.services.notifications import enqueue
-
-
-def utc(value):
-    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+from app.services.presence import utc
 
 
 def context(assignment):
@@ -36,15 +33,30 @@ def clearance_requested(assignment):
         AuditEvent.entity_reference == str(assignment.id), AuditEvent.actor_id == assignment.assigned_staff_id)).first() is not None
 
 
-def denied():
-    return dict(ok=True, decision='DENY', action='NONE', reason='NO_ELIGIBLE_ORDER', lcd=dict(line1='Access denied', line2='See staff'))
+DENIALS = {
+    'CARD_NOT_KNOWN': ('Card not registered', 'See staff'),
+    'CARD_NOT_VERIFIED': ('Email not verified', 'Check your inbox'),
+    'LOCKER_FAULT': ('Locker fault', 'Staff must clear'),
+    'DOOR_NOT_CLOSED': ('Close the door', 'Then tap again'),
+    'BAY_BUSY': ('Bay in use', 'Wait and retry'),
+    'NOT_COMMISSIONED': ('Bay not in use', 'See staff'),
+    'NO_ELIGIBLE_ORDER': ('Nothing to open', 'Check your requests'),
+}
+
+
+def denied(reason='NO_ELIGIBLE_ORDER'):
+    line1, line2 = DENIALS.get(reason, ('Access denied', 'See staff'))
+    return dict(ok=True, decision='DENY', action='NONE', reason=reason, lcd=dict(line1=line1, line2=line2))
 
 
 def scan(uid, clock, window, unlock, *, bench_staff=None, exclude_staff_bay=None):
     deny = denied()
     actor = db.session.execute(db.select(User).filter_by(rfid_uid=uid, is_active=True)).scalar_one_or_none()
-    if not actor or not actor.email_verified_at:
-        return deny
+    if not actor:
+        return denied('CARD_NOT_KNOWN')
+    if not actor.email_verified_at:
+        return denied('CARD_NOT_VERIFIED')
+    reasons = set()
     query = db.select(LockerAssignment).join(ComponentRequest, ComponentRequest.id == LockerAssignment.request_id).where(LockerAssignment.released_at.is_(None))
     if actor.role == Role.STUDENT:
         query = query.where(ComponentRequest.student_id == actor.id).order_by(ComponentRequest.ready_at, ComponentRequest.id)
@@ -60,8 +72,26 @@ def scan(uid, clock, window, unlock, *, bench_staff=None, exclude_staff_bay=None
     for candidate in db.session.execute(query).scalars().all():
         order, locker, assignment, sessions, _, _ = context(candidate)
         abandon(order, sessions, clock)
-        if (assignment.released_at or locker.inspection_fault or locker.door_state != DoorState.CLOSED
-                or any(s.state in (AccessState.AUTHORIZED, AccessState.OPENED) for s in sessions)):
+        if assignment.released_at:
+            continue
+        if locker.inspection_fault:
+            reasons.add('LOCKER_FAULT')
+            continue
+        if locker.door_state != DoorState.CLOSED:
+            reasons.add('DOOR_NOT_CLOSED')
+            continue
+        if (sessions and actor.role == Role.STAFF and assignment.assigned_staff_id == actor.id
+                and all(s.state == AccessState.AUTHORIZED and s.purpose == AccessPurpose.LOAD for s in sessions)):
+            # The operator tapped again before the door opened, for example because the
+            # first pulse did not release a stiff lock. Re-pulse and extend the window.
+            session = sessions[0]
+            session.authorization_deadline = clock + timedelta(seconds=window)
+            return dict(ok=True, decision='ALLOW', action='UNLOCK', purpose=session.purpose.value,
+                locker_id=locker.code, access_session_id=str(session.id), unlock_ms=unlock,
+                authorization_expires_at=session.authorization_deadline.isoformat(),
+                lcd=dict(line1=f'{session.purpose.value[:7]}: {locker.code}', line2='Open then close'))
+        if any(s.state in (AccessState.AUTHORIZED, AccessState.OPENED) for s in sessions):
+            reasons.add('BAY_BUSY')
             continue
         purpose = None
         if actor.role == Role.STUDENT and order.student_id == actor.id and order.status == RequestStatus.READY_FOR_COLLECTION and clock < utc(order.expires_at) and locker.state == LockerState.OCCUPIED:
@@ -73,6 +103,7 @@ def scan(uid, clock, window, unlock, *, bench_staff=None, exclude_staff_bay=None
             elif order.status == RequestStatus.EXPIRED_UNCLAIMED and locker.state == LockerState.OCCUPIED_EXPIRED and not assignment.clearance_confirmed_at and clearance_requested(assignment):
                 purpose = AccessPurpose.CLEAR_EXPIRED
         if not purpose:
+            reasons.add('NO_ELIGIBLE_ORDER')
             continue
         session = AccessSession(assignment_id=assignment.id, locker_id=locker.id, actor_id=actor.id, purpose=purpose,
             created_at=clock, authorization_deadline=clock + timedelta(seconds=window))
@@ -87,7 +118,7 @@ def scan(uid, clock, window, unlock, *, bench_staff=None, exclude_staff_bay=None
             result['remaining_ready_count'] = count
             result['lcd']['line2'] = f'More ready: {count}'
         return result
-    return deny
+    return denied(reasons.pop() if len(reasons) == 1 else 'NO_ELIGIBLE_ORDER')
 
 
 def door(session, assignment, state, sequence, clock):

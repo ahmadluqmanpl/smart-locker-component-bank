@@ -10,7 +10,7 @@
 {{ scroll_hint('requests-scroll') }}
 <div class="table request-table data-table {{ 'data-table--lecturer-requests' if lecturer_view else 'data-table--student-requests' }}" role="region" aria-label="{{ title }}" aria-describedby="requests-scroll" tabindex="0">
   <table>
-    <thead><tr><th scope="col">Reference</th><th scope="col">Project</th><th scope="col">{{ counterpart }}</th><th scope="col">Status</th><th scope="col">Created</th>{% if not lecturer_view %}<th scope="col">Receipt</th>{% endif %}</tr></thead>
+    <thead><tr><th scope="col">Reference</th><th scope="col">Project</th><th scope="col">{{ counterpart }}</th><th scope="col">Status</th>{% if not lecturer_view %}<th scope="col">Locker</th>{% endif %}<th scope="col">Created</th>{% if not lecturer_view %}<th scope="col">Receipt</th>{% endif %}</tr></thead>
     <tbody>
     {% for row in rows %}
     {% set order = row[0] %}
@@ -19,7 +19,7 @@
       <th scope="row"><div>{{ order.public_reference }}</div><a href="{{ detail_url }}" aria-label="View details for {{ order.public_reference }}">View details</a></th>
       <td>{{ order.project_title }}</td>
       <td>{{ row.full_name }}{% if lecturer_view %}<div><small>Matric ID: {{ row.institutional_id }}</small></div>{% endif %}</td>
-      <td>{{ status(order) }}</td><td>{{ timestamp(order.created_at) }}</td>
+      <td>{{ status(order) }}</td>{% if not lecturer_view %}{% set pickup_locker = (locker_codes|default({})).get(order.id) %}<td>{% if pickup_locker %}<strong>{{ pickup_locker }}</strong>{% else %}—{% endif %}</td>{% endif %}<td>{{ timestamp(order.created_at) }}</td>
       {% if not lecturer_view %}<td>{% if order.status.value == 'COLLECTED' %}<a href="{{ url_for('portal.receipt', identity=order.id, source='list') }}" aria-label="Receipt for {{ order.public_reference }}">View receipt</a>{% else %}—{% endif %}</td>{% endif %}
     </tr>
     {% endfor %}

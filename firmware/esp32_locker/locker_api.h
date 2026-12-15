@@ -44,6 +44,11 @@ struct Request {
   char maintenanceId[UUID_SIZE]{};
   bool weightWarning = false;
   char maintenanceAccessId[UUID_SIZE]{};
+  // Result of a staff command, reported on the next status only.
+  char commandToken[UUID_SIZE]{};
+  char commandKind[16]{};
+  bool commandOk = false;
+  float calFactor = 0;
   uint8_t receiptCount = 0;
   MaintenanceReceipt receipts[RECEIPT_CAPACITY]{};
 };
@@ -59,6 +64,8 @@ struct Reply {
   uint8_t inspectMask;
   uint8_t serverFaultMask;
   uint8_t serverFaultKnownMask;
+  uint8_t weightCheckMask;
+  uint8_t weightCheckKnownMask;
   uint8_t activeMask;
   char activeSession[LOCK_COUNT][UUID_SIZE];
   int status;
@@ -69,6 +76,12 @@ struct Reply {
   uint8_t clearFaultLocker;
   BayState bayStates[LOCK_COUNT];
   uint8_t receiptAckMask;
+  // Staff command delivered with this status reply, if any.
+  bool hasCommand;
+  char commandToken[UUID_SIZE];
+  char commandKind[16];
+  char commandLocker[8];
+  float commandGrams;
 };
 
 void newUuid(char (&out)[UUID_SIZE]);

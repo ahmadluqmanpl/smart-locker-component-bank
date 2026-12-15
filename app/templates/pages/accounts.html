@@ -19,11 +19,14 @@
   {% if role != 'lecturer' %}
   <td>
     <div class="data-badge-group">{{ badge('Registered', 'success') if user.rfid_uid else badge('Not registered') }}</div>
-    <form class="staff-inline data-rfid-form" method="post" action="{{ url_for('portal.account_rfid', user_id=user.id) }}">
-      {{ csrf() }}<input type="hidden" name="q" value="{{ account_query }}" data-account-query>
-      <input type="text" name="rfid_uid" aria-label="New RFID UID for {{ user.full_name }}" placeholder="New RFID UID" autocomplete="off" spellcheck="false" maxlength="64" required>
-      <button name="action" value="{{ 'replace' if user.rfid_uid else 'bind' }}">{{ 'Replace card' if user.rfid_uid else 'Register card' }}</button>
-    </form>
+    <div class="data-rfid-tap" data-rfid-row
+         data-start-url="{{ url_for('portal.account_rfid_start', user_id=user.id) }}"
+         data-status-url="{{ url_for('portal.account_rfid_status', user_id=user.id) }}"
+         data-cancel-url="{{ url_for('portal.account_rfid_cancel', user_id=user.id) }}">
+      <button type="button" class="secondary" data-rfid-start>{{ 'Replace card by tap' if user.rfid_uid else 'Register card by tap' }}</button>
+      <button type="button" class="secondary" data-rfid-cancel hidden>Cancel</button>
+      <span class="muted" data-rfid-hint role="status" aria-live="polite"></span>
+    </div>
     {% if user.rfid_uid %}
     <form method="post" action="{{ url_for('portal.account_rfid', user_id=user.id) }}">
       {{ csrf() }}<input type="hidden" name="q" value="{{ account_query }}" data-account-query>

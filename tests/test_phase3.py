@@ -13,7 +13,8 @@ def rig(app):
     app.config.update(ESP32_API_KEY='test-key', ESP32_RATE_LIMIT=1000)
     users = []
     for role, uid in [(Role.STUDENT, 'AABBCCDD'), (Role.LECTURER, None), (Role.STAFF, '11223344')]:
-        user = User(full_name=role.value, institutional_id=role.value, email=role.value + '@utem.edu.my',
+        domain = '@student.utem.edu.my' if role == Role.STUDENT else '@utem.edu.my'
+        user = User(full_name=role.value, institutional_id=role.value, email=role.value + domain,
             role=role, rfid_uid=uid, password_hash='unused', email_verified_at=now())
         db.session.add(user)
         users.append(user)
@@ -53,6 +54,14 @@ def load(client):
     assert event(client, session, 'CLOSED').status_code == 200
 
 
+def device_status(client, **extra):
+    """Status heartbeat with all bays closed unless overridden (e.g. fault=True)."""
+    payload = dict(boot=False, fault=False, halted=False,
+                   doors={'L01': 'CLOSED', 'L02': 'UNKNOWN', 'L03': 'UNKNOWN', 'L04': 'UNKNOWN'})
+    payload.update(extra)
+    return post(client, 'status', **payload)
+
+
 def test_full_cycle_replay_and_loan(app, rig):
     client, order, component, _, assignment = rig
     assert scan(client, 'DEADBEEF')['decision'] == 'DENY'
@@ -62,7 +71,10 @@ def test_full_cycle_replay_and_loan(app, rig):
     session = first.get_json()
     assert post(client, 'rfid-scan', uid='11:22:33:44', event_id=identity).get_json() == session
     assert post(client, 'rfid-scan', uid='AABBCCDD', event_id=identity).status_code == 409
-    assert scan(client, '11223344')['decision'] == 'DENY'
+    # The door never opened, so the same staff card may re-pulse the same session.
+    repeat = scan(client, '11223344')
+    assert repeat['decision'] == 'ALLOW'
+    assert repeat['access_session_id'] == session['access_session_id']
     assert event(client, session, 'CLOSED').status_code == 409
     assert event(client, session, 'OPEN').status_code == 200
     assert event(client, session, 'CLOSED').status_code == 200
@@ -119,7 +131,10 @@ def test_active_preexpiry_and_abandoned(app, rig, opened):
             assert event(client, session, 'OPEN').status_code == 200
     expire(boundary)
     assert order.status == RequestStatus.READY_FOR_COLLECTION
-    expire(boundary + timedelta(seconds=60))
+    # Step past the configured authorization window, whatever it is, so an unopened
+    # session no longer protects the order from expiring.
+    window = int(app.config['AUTHORIZATION_WINDOW_SECONDS'])
+    expire(boundary + timedelta(seconds=window + 60))
     if opened:
         assert order.status == RequestStatus.READY_FOR_COLLECTION
         assert event(client, session, 'CLOSED').status_code == 200

@@ -27,6 +27,8 @@ def add(client, component, quantity=1):
 @pytest.fixture
 def ready_cart(app, setup):
     student, lecturer, staff, component = setup
+    student.rfid_uid = 'AABBCCDD'
+    db.session.commit()
     client = app.test_client()
     signed(client, student)
     add(client, component, 2)

@@ -156,6 +156,7 @@
         } finally {
             polling = false;
             schedule();
+            maybeAutostart();
         }
     }
 
@@ -189,7 +190,14 @@
 
     start.addEventListener('click', () => act('start'));
     cancel.addEventListener('click', () => act('cancel'));
+    let autostart = panel.dataset.rfidAutostart === '1';
+    function maybeAutostart() {
+        if (!autostart || start.hidden || start.disabled || isActive()) return;
+        autostart = false;
+        act('start');
+    }
     apply(JSON.parse(node('initial').textContent));
+    maybeAutostart();
     setInterval(() => { if (!document.hidden) updateCountdown(); }, 250);
     document.addEventListener('visibilitychange', () => {
         clearTimeout(pollTimer);

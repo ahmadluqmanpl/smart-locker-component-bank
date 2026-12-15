@@ -40,7 +40,9 @@ def bank(pg):
     db.session.execute(text(f'TRUNCATE {tables} RESTART IDENTITY'))
     users = []
     for i, role in enumerate([Role.STUDENT, Role.STUDENT, Role.LECTURER, Role.STAFF, Role.STAFF]):
-        user = User(role=role, email=f'u{i}@utem.edu.my', full_name=str(i), institutional_id=str(i),
+        domain = '@student.utem.edu.my' if role == Role.STUDENT else '@utem.edu.my'
+        prefix = str(i) if role == Role.STUDENT else f'u{i}'
+        user = User(role=role, email=prefix + domain, full_name=str(i), institutional_id=str(i),
                     password_hash='unused', email_verified_at=now(), rfid_uid=f'ABCD000{i}')
         db.session.add(user)
         users.append(user)

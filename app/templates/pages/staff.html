@@ -12,6 +12,7 @@
 {% endfor %}</nav>
 {% if tab == 'packing' %}
 <h2 id="packing">Packing Queue</h2>
+<div data-packing-region>
 {% if packing %}
 <div class="data-records">
 {% for order, assignment, locker in packing %}
@@ -20,6 +21,9 @@
     <h3 id="packing-order-{{ order.id }}"><a class="data-link" href="{{ url_for('portal.detail', identity=order.id) }}">{{ order.public_reference }}</a></h3>
     {{ status(order) }}
   </header>
+  {% if order.status.value == 'LOADING_IN_PROGRESS' %}
+  <p class="badge warning">Loading in progress. Open the bay and close it to finish packing; the list stays here until that cycle completes or the authorization expires.</p>
+  {% endif %}
   {% if assignment %}
   <p><strong>Assigned bay: {{ locker.code }}.</strong> {% if locker.code not in commissioned_codes %}This bay is not commissioned. Reconcile the existing assignment before packing.{% elif assignment.assigned_staff_id == g.user.id %}Tap your staff RFID card at the locker to start loading.{% else %}The assigned staff member must tap their RFID card to start loading.{% endif %}</p>
   {% if locker.state.value == 'RESERVED_FOR_LOADING' and locker.door_state.value == 'CLOSED' %}{{ reset_form(url_for('portal.reset_bay', identity=assignment.id)) }}{% endif %}
@@ -32,6 +36,7 @@
 {% endfor %}
 </div>
 {% else %}<p class="data-empty">No requests awaiting packing.</p>{% endif %}
+</div>
 {% elif tab == 'lockers' %}
 {% set lockers_page = url_for('portal.staff', tab='lockers') %}
 <div data-lockers-url="{{ url_for('portal.locker_status') }}">
@@ -54,6 +59,7 @@
     <div class="locker-card-heading"><h3 id="locker-bay-{{ locker.code }}">Bay {{ locker.code }}</h3> <span class="badge" data-locker-state>{{ locker.state_label }}</span></div>
     <span class="badge muted" data-locker-uncommissioned{% if locker.commissioned or locker.state == 'AVAILABLE' %} hidden{% endif %}>Not commissioned</span>
     <p class="locker-readings"><span data-locker-door>{{ locker.door_label }}</span><span>Lock: <strong data-locker-lock>{{ locker.lock_label }}</strong></span></p>
+    <p class="locker-readings"><span>Server session: <strong data-locker-session>{{ locker.session_label }}</strong></span></p>
     <p class="badge warning" data-locker-inspection{% if not locker.inspection_fault %} hidden{% endif %}>Bay inspection fault</p>
     <div role="status"><p class="badge warning" data-locker-weight-warning{% if not locker.weight_warning %} hidden{% endif %}>{{ locker.code }}: Weight warning</p></div>
     {{ reset_form(locker.reset_url, locker.reset_url is not none) }}
@@ -66,6 +72,24 @@
       <small>Does not unlock the bay or discard journal records.</small>
     </form>
     <p class="badge warning" data-controller-clear-pending{% if not locker.controller_clear_pending %} hidden{% endif %}>Awaiting controller clearance</p>
+    <form method="post" action="{{ locker.weight_check_url }}" data-confirm="Toggle the advisory weight check for this bay?">
+      {{ csrf() }}<button>Weight check: {{ locker.weight_check_label }}</button>
+      <small>Advisory only. Off stops weight samples and weight warnings for this bay.</small>
+    </form>
+    <p class="badge warning" data-command-pending{% if not locker.command_pending %} hidden{% endif %}>Waiting for the controller to confirm…</p>
+    <form method="post" action="{{ locker.open_url }}" data-command-open data-confirm="Open this bay from the portal? Use this when the RFID reader cannot be used."{% if not locker.command_ready %} hidden{% endif %}>
+      {{ csrf() }}<button{% if locker.command_pending %} disabled{% endif %}>Open bay</button>
+      <small>Fallback for a failed reader. Unlocks once, within one heartbeat.</small>
+    </form>
+    <form method="post" action="{{ locker.tare_url }}" data-command-tare data-confirm="Tare the load cell with the platform empty?"{% if not locker.command_ready %} hidden{% endif %}>
+      {{ csrf() }}<button{% if locker.command_pending %} disabled{% endif %}>Calibrate: tare</button>
+      <small>Step 1. Platform must be empty.</small>
+    </form>
+    <form method="post" action="{{ locker.calibrate_url }}" data-command-calibrate data-confirm="Calibrate with the known mass currently on the platform?"{% if not locker.command_ready %} hidden{% endif %}>
+      {{ csrf() }}<input type="number" name="grams" min="1" max="5000" step="1" placeholder="known grams" required>
+      <button{% if locker.command_pending %} disabled{% endif %}>Calibrate: apply mass</button>
+      <small>Step 2. Put a known mass on the platform, then enter its weight.{% if locker.cal_factor %} Stored factor: {{ '%.4f' % locker.cal_factor }}{% endif %}</small>
+    </form>
   </article>
 {% endfor %}</div>
 </section>

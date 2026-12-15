@@ -177,17 +177,20 @@ button:disabled,input:disabled,select:disabled,textarea:disabled,fieldset:disabl
 .header-cart-count {position: absolute; inset: 2px 2px auto auto; min-inline-size: 16px; padding: 0 3px; border-radius: 1em; font-size: .625rem; font-weight: 700; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums}
 #theme-toggle[aria-pressed=false] .theme-sun,#theme-toggle[aria-pressed=true] .theme-moon,.mobile-menu[aria-expanded=false] .menu-close,.mobile-menu[aria-expanded=true] .menu-bars {display: none}
 @media (width < 23em) { .topbar .brand img {display: none} }
-#navigation {flex: 1 1 100%; display: grid; gap: var(--space-2); min-width: 0}
-#navigation nav {flex-wrap: wrap; gap: var(--space-1)}
+#navigation {flex: 1 1 100%; display: flex; flex-wrap: nowrap; align-items: center; gap: var(--space-2); min-width: 0; overflow-x: auto; overflow-y: hidden}
+#navigation nav {display: flex; flex-wrap: nowrap; flex: none; gap: var(--space-1); margin: 0}
 #navigation a {min-height: var(--target); min-width: var(--target); gap: var(--space-2); padding-inline: var(--space-2); display: inline-flex; align-items: center}
 #navigation a[aria-current] {box-shadow: inset 0 -2px var(--primary); font-weight: 700}
 .nav-count {flex: none; min-inline-size: 1.65em; text-align: center; padding: 2px 6px; border-radius: 1em; font-variant-numeric: tabular-nums}
-.identity {flex-wrap: wrap; gap: var(--space-2)}
+.identity {flex-wrap: nowrap; flex: none; gap: var(--space-2)}
 .topbar .mobile-menu {display: inline-flex}
 .authenticated .topbar {position: static}
 .mobile-nav-ready .authenticated .topbar {position: sticky}
-.mobile-nav-ready #navigation {max-height: min(65dvh, calc(100dvh - 92px)); overflow: auto; padding: var(--space-2); border-top: 1px solid var(--border)}
-.mobile-nav-ready #navigation nav {display: grid}
+.mobile-nav-ready #navigation {max-height: none; overflow-x: auto; overflow-y: hidden; padding: var(--space-2); border-top: 1px solid var(--border)}
+.mobile-nav-ready #navigation nav {display: flex; flex-wrap: nowrap}
+.mobile-nav-ready #navigation .identity {flex-wrap: nowrap; flex: none}
+/* One row leaves no space for the name; the Account page shows it in full. */
+@media (width < 75em) { .mobile-nav-ready #navigation .user-chip {display: none} }
 @media (width >= 75em) {
   .authenticated .topbar {position: sticky; flex-wrap: nowrap; gap: var(--space-4)}
   .header-cart {display: none}
@@ -204,3 +207,39 @@ button:disabled,input:disabled,select:disabled,textarea:disabled,fieldset:disabl
 @media (prefers-reduced-motion: reduce) {
   *,*::before,*::after {animation: none !important; transition: none !important; scroll-behavior: auto !important}
 }
+/* Staff RFID prompt shown after login when the account has no card linked. */
+.rfid-prompt-backdrop {position: fixed; inset: 0; z-index: 1000; display: grid; place-items: center; padding: 16px; background: rgba(0, 0, 0, .55)}
+.rfid-prompt-backdrop[hidden] {display: none}
+.rfid-prompt {width: min(420px, 100%); margin: 0; box-shadow: 0 18px 60px rgba(0, 0, 0, .45)}
+.rfid-prompt h2 {margin-top: 0}
+.rfid-prompt p {margin-top: 0}
+.rfid-prompt-actions {display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px}
+.rfid-prompt-message {min-height: 1.4em; margin: 10px 0 0; font-weight: 600}
+.rfid-prompt-dismiss {margin-top: 10px}
+.data-rfid-tap {display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px}
+.data-rfid-tap [data-rfid-hint] {flex-basis: 100%; font-size: .875rem}
+/* Guest login/register: intro panel beside the form. */
+.auth-split {display: grid; grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr); gap: 24px; align-items: stretch; max-width: 980px; margin: 8px auto 0}
+.guest main:has(.auth-split) {max-width: 1040px}
+.auth-panel {display: flex; flex-direction: column; min-width: 0; margin: 0}
+.auth-split .auth-card, .auth-split .auth-links {max-width: none; margin-inline: 0}
+.auth-split .auth-card {margin: 0}
+.auth-split .auth-links {margin-top: auto; padding-top: 14px; border-top: 1px solid var(--border)}
+.auth-intro {display: flex; flex-direction: column; min-width: 0; padding: 28px; border: 1px solid var(--border); border-radius: var(--radius); background: linear-gradient(135deg, var(--subtle), transparent 70%), var(--surface)}
+.auth-intro > p:last-child {margin-top: auto; margin-bottom: 0}
+.auth-eyebrow {margin: 0 0 6px; font-size: .75rem; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; color: var(--institution)}
+.auth-intro h2 {margin: 0 0 12px; font-size: clamp(1.35rem, 2.4vw, 1.8rem); line-height: 1.2}
+.auth-intro p {margin: 0 0 14px}
+.auth-points {list-style: none; margin: 0 0 16px; padding: 0; display: grid; gap: 10px}
+.auth-points li {display: grid; grid-template-columns: 6.5rem minmax(0, 1fr); gap: 10px; align-items: baseline; padding-top: 10px; border-top: 1px solid var(--border)}
+.auth-points li:first-child {border-top: 0; padding-top: 0}
+.auth-point-role {font-weight: 700}
+.auth-points code {font-size: .8125rem; overflow-wrap: anywhere}
+@media (max-width: 820px) {
+  .auth-split {grid-template-columns: 1fr}
+  .auth-panel {order: -1}
+  .auth-intro {padding: 20px}
+}
+.auth-email-hint {margin: 8px 0 4px; padding-inline-start: 1.15rem; font-size: .875rem; line-height: 1.55}
+.auth-email-hint li + li {margin-top: 4px}
+.auth-email-hint li::marker {color: var(--muted)}

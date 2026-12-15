@@ -12,6 +12,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='portal-workflows.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='portal-live.css') }}">
   <script defer src="{{ url_for('static', filename='portal.js') }}"></script>
+  <script defer src="{{ url_for('static', filename='dialog-focus.js') }}"></script>
   {% block page_assets %}{% endblock %}
 </head>
 <body class="{{ 'authenticated' if g.user else 'guest' }}">
@@ -41,14 +42,14 @@
     {% if g.user.role.value == 'student' %}
       {{ link('/catalogue','Catalogue') }}
       <a href="/student/cart" {% if request.path == '/student/cart' %}aria-current="page"{% endif %}>Cart <span class="badge nav-count"><span data-cart-count>{{ session.get('cart',{}).values()|sum }}</span><span class="sr-only"> items in cart</span></span></a>
-      {{ link('/student/requests','My Requests') }}{{ link(url_for('portal.student_rfid'),'RFID Card') }}
+      {{ link('/student/requests','My Requests') }}
     {% elif g.user.role.value == 'lecturer' %}
       {{ link('/lecturer?pending=1','Pending Approvals',pending_count,url_for('portal.lecturer_pending_count'),'requests pending approval') }}{{ link('/lecturer','All Requests') }}
     {% else %}
-      {{ link('/staff?tab=packing','Packing Queue',packing_count,count_label='requests pending packing') }}{{ link('/staff?tab=lockers','Lockers') }}{{ link('/staff?tab=inventory','Inventory') }}{{ link('/staff?tab=loans','Loans') }}{{ link('/staff/accounts','Accounts') }}
+      {{ link('/staff?tab=packing','Packing',packing_count,count_label='requests pending packing') }}{{ link('/staff?tab=lockers','Lockers') }}{{ link('/staff?tab=inventory','Inventory') }}{{ link('/staff?tab=loans','Loans') }}{{ link('/staff/accounts','Accounts') }}
     {% endif %}
     </nav>
-    <div class="identity"><span class="user-chip" title="{{ g.user.full_name }}">{{ g.user.full_name }}</span>{{ link('/account/password','Account') }}<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Logout</button></form></div>
+    <div class="identity"><span class="user-chip" title="{{ g.user.full_name }}">{{ g.user.full_name }}</span>{{ link('/account','Account') }}<form method="post" action="/logout"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="secondary">Logout</button></form></div>
   </div>
   {% endif %}
 </header>
@@ -57,8 +58,31 @@
   <div class="page-heading"><h1>{{ title }}</h1></div>
   {% for message in get_flashed_messages() %}<p class="notice" role="status">{{ message }}</p>{% endfor %}
   {% block content %}{% endblock %}
-  <footer>FTKEK Smart Locker Component Bank, Universiti Teknikal Malaysia Melaka</footer>
+  <footer>FTKEK Smart Locker Component Bank, Universiti Teknikal Malaysia Melaka · v{{ config['APP_VERSION'] }}</footer>
 </main>
 <div id="toast" role="status" aria-live="polite"></div>
+{% if rfid_prompt %}
+<div class="rfid-prompt-backdrop">
+  <section class="rfid-prompt card" role="dialog" aria-modal="true" aria-labelledby="rfid-prompt-title"
+           data-staff-rfid
+           data-status-url="{{ url_for('portal.student_rfid_status') }}"
+           data-start-url="{{ url_for('portal.student_rfid_start') }}"
+           data-cancel-url="{{ url_for('portal.student_rfid_cancel') }}">
+    <h2 id="rfid-prompt-title">Link your staff RFID card</h2>
+    <p>Your staff account has no RFID card linked yet. Start registration, then tap your card on the <strong>locker {{ config['ESP32_READER_LOCKER_ID'] }}</strong> reader — no typing needed.</p>
+    <p class="rfid-prompt-message" data-staff-rfid-message role="status" aria-atomic="true"></p>
+    <p class="muted" data-staff-rfid-countdown role="timer" hidden></p>
+    <div class="rfid-prompt-actions">
+      <button type="button" data-staff-rfid-start>Start — then tap your card</button>
+      <button type="button" class="secondary" data-staff-rfid-cancel hidden>Cancel</button>
+    </div>
+    <form method="post" action="{{ url_for('portal.staff_rfid_dismiss') }}" class="rfid-prompt-dismiss">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="secondary">Not now</button>
+    </form>
+  </section>
+</div>
+<script defer src="{{ url_for('static', filename='staff-rfid.js') }}"></script>
+{% endif %}
 </body>
 </html>

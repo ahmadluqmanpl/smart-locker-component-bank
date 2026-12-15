@@ -1,1 +1,59 @@
-<!doctype html><html lang="en"><body><h1>FTKEK Component Bank</h1><p>Hello {{ name }},</p>{% block message %}{% endblock %}{% if payload.reference %}<p>Request: {{ payload.reference }}</p>{% endif %}{% if payload.reason %}<p>Reason: {{ payload.reason }}</p>{% endif %}{% if payload.ready_at %}<p>Ready: {{ display_time(payload.ready_at) }}</p>{% endif %}{% if payload.expires_at %}<p>Expiry: {{ display_time(payload.expires_at) }}</p>{% endif %}{% if payload.collected_at %}<p>Collected: {{ display_time(payload.collected_at) }}</p>{% endif %}{% if payload.request_id %}<p><a href="{{ config.APP_BASE_URL }}/requests/{{ payload.request_id }}">Open request after login</a>. Decisions require an authorized POST action.</p>{% endif %}<p>UTC is authoritative. Local time is Asia/Kuala_Lumpur (+0800).</p></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{% block title %}FTKEK Component Bank{% endblock %}</title>
+<style>
+  body {margin: 0; padding: 0; background-color: #eef2f7;}
+  p {margin: 0 0 14px; line-height: 1.55; font-size: 15px;}
+  a {color: #1d4ed8;}
+  a.btn {display: inline-block; padding: 11px 20px; background-color: #1e3a8a; color: #ffffff !important; text-decoration: none; border-radius: 8px; font-weight: 700;}
+</style>
+</head>
+<body style="margin:0;padding:0;background-color:#eef2f7;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef2f7;padding:24px 12px;">
+  <tr>
+    <td align="center">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:600px;background-color:#ffffff;border:1px solid #dbe3ee;border-radius:12px;overflow:hidden;">
+        <tr>
+          <td style="background-color:#1e3a8a;padding:22px 28px;">
+            <div style="font-size:11px;letter-spacing:.1em;text-transform:uppercase;color:#bfdbfe;font-weight:700;">FTKEK · Universiti Teknikal Malaysia Melaka</div>
+            <div style="margin-top:4px;font-size:22px;line-height:1.25;font-weight:800;color:#ffffff;">Smart Locker Component Bank</div>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:26px 28px 6px;font-size:15px;">
+            <p style="margin:0 0 16px;">Hello {{ name }},</p>
+            {% block message %}{% endblock %}
+          </td>
+        </tr>
+        {% if payload.reference or payload.locker or payload.reason or payload.ready_at or payload.expires_at or payload.collected_at %}
+        <tr>
+          <td style="padding:0 28px 6px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-collapse:collapse;background-color:#f8fafc;border:1px solid #dbe3ee;border-radius:8px;">
+              {% if payload.reference %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Request</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ payload.reference }}</td></tr>{% endif %}
+              {% if payload.locker %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Locker</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ payload.locker }}</td></tr>{% endif %}
+              {% if payload.reason %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Reason</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ payload.reason }}</td></tr>{% endif %}
+              {% if payload.ready_at %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Ready</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ display_time(payload.ready_at) }}</td></tr>{% endif %}
+              {% if payload.expires_at %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Expiry</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ display_time(payload.expires_at) }}</td></tr>{% endif %}
+              {% if payload.collected_at %}<tr><td style="padding:9px 14px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:#64748b;font-weight:700;">Collected</td><td style="padding:9px 14px;font-size:14px;font-weight:600;">{{ display_time(payload.collected_at) }}</td></tr>{% endif %}
+            </table>
+          </td>
+        </tr>
+        {% endif %}
+        <tr>
+          <td style="padding:12px 28px 24px;font-size:15px;">
+            {% if payload.request_id %}<p style="margin:0 0 12px;"><a href="{{ config.APP_BASE_URL }}/requests/{{ payload.request_id }}" style="color:#1d4ed8;font-weight:600;">Open request after login</a>. Decisions require an authorized POST action.</p>{% endif %}
+            <p style="margin:16px 0 0;padding-top:14px;border-top:1px solid #e2e8f0;font-size:12px;line-height:1.5;color:#64748b;">UTC is authoritative. Local time is Asia/Kuala_Lumpur (+0800).</p>
+          </td>
+        </tr>
+        <tr>
+          <td style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:12px 28px;font-size:12px;color:#64748b;">FTKEK Smart Locker Component Bank · Universiti Teknikal Malaysia Melaka</td>
+        </tr>
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>

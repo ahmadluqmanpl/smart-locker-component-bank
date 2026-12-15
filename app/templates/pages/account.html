@@ -1,0 +1,29 @@
+<section class="account-grid" aria-label="Account">
+  <article class="card" aria-labelledby="account-details-heading">
+    <h2 id="account-details-heading" tabindex="-1">Your account</h2>
+    <dl class="account-facts">
+      <dt>Name</dt><dd>{{ g.user.full_name }}</dd>
+      <dt>{{ 'Matric number' if g.user.role.value == 'student' else 'Staff ID' }}</dt><dd>{{ g.user.institutional_id }}</dd>
+      <dt>Email</dt><dd>{{ g.user.email }}</dd>
+      <dt>Account type</dt><dd>{{ g.user.role.value|capitalize }}</dd>
+    </dl>
+    <nav class="account-actions" aria-label="Account actions">
+      <a href="{{ url_for('portal.password_change') }}">Change password</a>
+      <a href="{{ url_for('portal.home') }}">Back to portal</a>
+    </nav>
+  </article>
+
+  {% if g.user.role.value == 'student' %}
+  <article class="card" aria-labelledby="account-rfid-heading">
+    <h2 id="account-rfid-heading">RFID card</h2>
+    <dl class="account-facts">
+      <dt>Card</dt><dd><span class="badge{{ ' success' if enrollment and enrollment.registered else '' }}">{{ 'Registered' if enrollment and enrollment.registered else 'Not registered' }}</span></dd>
+      <dt>Reader</dt><dd>{{ enrollment.locker_id if enrollment and enrollment.locker_id else 'Locker bank' }}</dd>
+    </dl>
+    <p class="muted account-note">{{ 'You can replace or re-register your card at any time.' if enrollment and enrollment.registered else 'Register your card once, then use it to collect components from the locker.' }}</p>
+    <nav class="account-actions" aria-label="RFID card links">
+      <a href="{{ url_for('portal.student_rfid') }}">Manage RFID card</a>
+    </nav>
+  </article>
+  {% endif %}
+</section>

@@ -63,11 +63,11 @@ def test_inspection_latches_and_cannot_clear_halted_firmware(app, rig):
     assert locker['clear_url'] is None
     assert client.post(clear_url, data={'csrf_token': token}).status_code == 400
     assert status(client).status_code == 200
-    assert scan(client, staff.rfid_uid)['decision'] == 'DENY'
-    assert client.get(LIVE).get_json()['lockers'][0]['clear_url'] == clear_url
-    assert client.post(clear_url, data={'csrf_token': token}).status_code == 302
+    # A healthy controller reporting a secured bay releases the latch on its own;
+    # only a faulted or halted one stays latched (asserted above).
     assert not client.get(LIVE).get_json()['lockers'][0]['inspection_fault']
-    assert db.session.query(AuditEvent).filter_by(action='CLEAR_LOCKER_INSPECTION', actor_id=staff.id).count() == 1
+    assert db.session.query(AuditEvent).filter_by(action='CLEAR_LOCKER_INSPECTION').count() == 0
+    assert db.session.query(AuditEvent).filter_by(action='LOCKER_INSPECTION_AUTO_CLEARED').count() == 1
     assert component.reserved_stock == 2 and not assignment.released_at
     assert order.status == RequestStatus.APPROVED_PENDING_PACKING
 

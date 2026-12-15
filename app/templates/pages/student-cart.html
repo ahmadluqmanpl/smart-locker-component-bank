@@ -39,6 +39,7 @@
   <input type="hidden" name="checkout_token" value="{{ checkout_token|default('') }}">
   <h2 id="checkout-heading">Checkout Summary</h2>
   {% if checkout_error %}<p class="schematic-error" role="alert" tabindex="-1" data-checkout-error>{{ checkout_error }}</p>{% endif %}
+  {% if not g.user.rfid_uid %}<p class="warning" data-rfid-required-notice>You need a registered RFID card to open the locker. <a href="{{ url_for('portal.student_rfid') }}">Register your RFID card</a> before submitting a request.</p>{% endif %}
   <div class="checkout-totals">
     <small>{{ g.user.full_name }} &middot; {{ g.user.institutional_id }}</small>
     <p><strong data-line-count>{{ components|length }}</strong> line items · <strong data-cart-count>{{ session.get('cart',{}).values()|sum }}</strong> total units</p>
@@ -70,3 +71,15 @@
   <button type="submit" aria-describedby="checkout-blockers" {% if not components or unavailable or not lecturers %}disabled{% endif %}>Submit Component Request</button>
 </form>
 </div>
+{% if not g.user.rfid_uid %}
+<div class="rfid-prompt-backdrop" data-rfid-required hidden>
+  <section class="rfid-prompt card" role="dialog" aria-modal="true" aria-labelledby="rfid-required-title">
+    <h2 id="rfid-required-title">Register your RFID card first</h2>
+    <p>You need a registered RFID card to open the locker and collect your components. Register your card at the locker reader before submitting a request.</p>
+    <div class="rfid-prompt-actions">
+      <a class="button" href="{{ url_for('portal.student_rfid') }}">Register RFID card</a>
+      <button type="button" class="secondary" data-rfid-required-close>Close</button>
+    </div>
+  </section>
+</div>
+{% endif %}

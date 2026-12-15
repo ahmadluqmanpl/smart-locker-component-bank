@@ -1,6 +1,8 @@
 services:
   web:
-    build: .
+    build:
+      context: .
+      target: runtime
     restart: unless-stopped
     env_file: .env
     environment:
@@ -17,6 +19,15 @@ services:
       interval: 30s
       timeout: 5s
       retries: 3
+  test:
+    build:
+      context: .
+      target: test
+    profiles: ["test"]
+    env_file: .env
+    depends_on:
+      db:
+        condition: service_healthy
   db:
     image: postgres:17-alpine
     restart: unless-stopped
@@ -34,9 +45,14 @@ services:
   mailpit:
     image: axllent/mailpit
     restart: unless-stopped
+    environment:
+      MP_DATABASE: /data/mailpit.db
+    volumes:
+      - mailpit_data:/data
     ports:
       - "1025:1025"
       - "8025:8025"
 volumes:
   postgres_data:
   schematic_uploads:
+  mailpit_data:

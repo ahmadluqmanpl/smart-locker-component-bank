@@ -1,4 +1,4 @@
-"""Student RFID enrollment, with no locker access or inventory side effects."""
+"""RFID enrollment for students and staff, with no locker access or inventory side effects."""
 from datetime import timedelta
 from math import ceil
 
@@ -76,7 +76,7 @@ def student_operation(user, operation, session_id=None):
     transaction_guard()
     locker = reader(reader_code(), for_update=True)
     user = locked(User, user.id)
-    if not eligible(user) or user.role != Role.STUDENT:
+    if not eligible(user) or user.role not in (Role.STUDENT, Role.STAFF):
         return {}, 403
     clock = now()
     active = pending(locker, clock)
@@ -92,7 +92,8 @@ def student_operation(user, operation, session_id=None):
         elif not active:
             try:
                 with db.session.begin_nested():
-                    active = RFIDEnrollmentSession(user_id=user.id, locker_id=locker.id, created_at=clock,
+                    active = RFIDEnrollmentSession(user_id=user.id, actor_id=user.id, staff_managed=False,
+                                                   locker_id=locker.id, created_at=clock,
                                                    expires_at=clock + timedelta(seconds=WINDOW_SECONDS))
                     db.session.add(active)
                     db.session.flush()
@@ -111,6 +112,60 @@ def student_operation(user, operation, session_id=None):
         else:
             message = 'There is no matching active registration to cancel.'
     data = snapshot(user, locker, clock, active)
+    db.session.commit()
+    if message:
+        return dict(data, message=message), 409
+    return data, status
+
+
+def staff_operation(actor, target, operation, session_id=None):
+    """A staff member opens (or cancels) a tap-enrollment window for another account.
+
+    The window is recorded against the target account (user_id) with actor_id set
+    to the staff member, so capture() can allow replacing an existing card and
+    audit the action as a staff-mediated bind.
+    """
+    transaction_guard()
+    locker = reader(reader_code(), for_update=True)
+    actor = locked(User, actor.id)
+    target = locked(User, target.id)
+    if not eligible(actor) or actor.role != Role.STAFF:
+        return {}, 403
+    if not eligible(target) or target.role not in (Role.STUDENT, Role.STAFF):
+        return {}, 400
+    clock = now()
+    active = pending(locker, clock)
+    message, status = None, 200
+    if operation == 'start':
+        state = readiness(locker, clock)
+        if active and active.user_id != target.id:
+            message = 'The reader is busy with another registration. Please wait and try again.'
+        elif state != 'online':
+            message = 'Reader offline. Please try again when it is online.' if state == 'offline' else 'Reader unavailable. Check the locker or see lab staff.'
+        elif not active:
+            try:
+                with db.session.begin_nested():
+                    active = RFIDEnrollmentSession(user_id=target.id, actor_id=actor.id, staff_managed=True,
+                                                   locker_id=locker.id, created_at=clock,
+                                                   expires_at=clock + timedelta(seconds=WINDOW_SECONDS))
+                    db.session.add(active)
+                    db.session.flush()
+                status = 201
+            except IntegrityError as exc:
+                name = getattr(getattr(exc.orig, 'diag', None), 'constraint_name', None)
+                if name != 'uq_pending_rfid_enrollment_locker' and str(exc.orig) != (
+                        'UNIQUE constraint failed: rfid_enrollment_sessions.locker_id'):
+                    raise
+                active = pending(locker, clock)
+                message = 'The reader is busy. Please wait and try again.'
+    elif operation == 'cancel':
+        if (active and active.user_id == target.id and active.actor_id == actor.id
+                and active.id == session_id):
+            active.status = 'cancelled'
+            active = None
+        else:
+            message = 'There is no matching active registration to cancel.'
+    data = snapshot(target, locker, clock, active)
     db.session.commit()
     if message:
         return dict(data, message=message), 409
@@ -139,18 +194,31 @@ def capture(locker_code, raw_uid, device_id, clock):
     if readiness(locker, clock) != 'online':
         return reject('READER_UNAVAILABLE', 'The reader is no longer available. Try again when it is ready.')
     user = locked(User, session.user_id)
-    if not eligible(user) or user.role != Role.STUDENT or user.rfid_uid:
+    # Explicit mode, not inferred from unequal ids: a staff member may replace their
+    # own card from Accounts, where actor_id == user_id.
+    staff_managed = bool(session.staff_managed)
+    if not eligible(user) or user.role not in (Role.STUDENT, Role.STAFF):
+        return reject('ACCOUNT_UNAVAILABLE', 'This account cannot register a card. Contact lab staff.')
+    if user.rfid_uid and not staff_managed:
         return reject('ACCOUNT_UNAVAILABLE', 'This account cannot register a card. Contact lab staff.')
     uid = normalize_uid(raw_uid)
     if not uid:
         return reject('INVALID_UID', 'This card could not be read. Try again or see lab staff.')
-    if uid_owner(uid):
+    owner = uid_owner(uid)
+    if owner is not None and owner.id != user.id:
         return reject('CARD_ALREADY_LINKED', 'Card already linked to another account. See lab staff.')
     try:
         with db.session.begin_nested():
+            previous_uid = user.rfid_uid
             user.rfid_uid = uid
             session.status, session.completed_at = 'completed', clock
-            db.session.add(AuditEvent(actor_id=user.id, device_id=device_id, action='RFID_SELF_REGISTER',
+            if staff_managed:
+                action = 'ACCOUNT_RFID_REPLACE' if previous_uid else 'ACCOUNT_RFID_BIND'
+                actor_id = session.actor_id
+            else:
+                action = 'RFID_SELF_REGISTER'
+                actor_id = user.id
+            db.session.add(AuditEvent(actor_id=actor_id, device_id=device_id, action=action,
                 entity_type='user', entity_reference=str(user.id), created_at=clock,
                 details=dict(target_user_id=user.id, locker_id=locker.code)))
             db.session.flush()

@@ -1,2 +1,4 @@
-{% extends 'email/_message.txt' %}{% block message %}Verify your account using this single-use expiring link: {{ payload.url }}
+{% extends 'email/_message.txt' %}{% block message %}{% if payload.role == 'student' %}BEFORE YOU VERIFY: go to the locker bank and find locker {{ payload.locker or 'L01' }}, because verifying sends you straight to the card reader to register your RFID card.
+
+{% endif %}Verify your account using this single-use expiring link: {{ payload.url }}
 If you did not register, ignore this email.{% endblock %}

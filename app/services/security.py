@@ -22,7 +22,7 @@ def valid_email(role, email, identity=""):
 
 def eligible(user):
     return user and user.is_active and user.email_verified_at and (
-        user.role != Role.LECTURER or valid_email(user.role, user.email))
+        user.role == Role.STAFF or valid_email(user.role, user.email, user.institutional_id))
 
 
 def roles(*allowed):

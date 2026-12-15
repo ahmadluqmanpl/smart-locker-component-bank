@@ -1,7 +1,6 @@
 """Committed outbox delivery; SMTP is at-least-once, never inside business transactions."""
 import hashlib
 import hmac
-import os
 import smtplib
 import ssl
 import threading
@@ -17,7 +16,7 @@ TEMPLATES = {'password_reset', 'verification', 'lecturer_alert', 'approval', 're
 
 
 def setting(name, default):
-    return current_app.config.get(name, os.getenv(name, default))
+    return current_app.config.get(name, default)
 
 
 def verification_secret(token_id):

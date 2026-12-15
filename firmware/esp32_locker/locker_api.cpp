@@ -80,6 +80,10 @@ bool statusReply(JsonDocument& doc, const Request& request, Reply& reply) {
       reply.serverFaultKnownMask |= 1U << idx;
       if (entry["inspection_fault"].as<bool>()) reply.serverFaultMask |= 1U << idx;
     }
+    if (entry["weight_check_enabled"].is<bool>()) {
+      reply.weightCheckKnownMask |= 1U << idx;
+      if (entry["weight_check_enabled"].as<bool>()) reply.weightCheckMask |= 1U << idx;
+    }
     if (entry["inspection_required"].as<bool>()) reply.inspectMask |= 1U << idx;
     JsonArrayConst sessions = entry["sessions"].as<JsonArrayConst>();
     if (sessions.size() > 1) return false;
@@ -91,6 +95,16 @@ bool statusReply(JsonDocument& doc, const Request& request, Reply& reply) {
   }
   if (seen != (1U << LOCK_COUNT) - 1) return false;
   staffUids(doc["staff_uids"].as<JsonArrayConst>(), reply);
+  const char* command = doc["command_token"].as<const char*>();
+  if (command && validUuid(command)) {
+    strlcpy(reply.commandToken, command, sizeof(reply.commandToken));
+    const char* kind = doc["command_kind"].as<const char*>();
+    if (kind) strlcpy(reply.commandKind, kind, sizeof(reply.commandKind));
+    const char* target = doc["command_locker_id"].as<const char*>();
+    if (target) strlcpy(reply.commandLocker, target, sizeof(reply.commandLocker));
+    reply.commandGrams = doc["command_grams"].as<float>();
+    reply.hasCommand = true;
+  }
   sessionId(doc["maintenance_clearance_id"], reply.maintenanceId);
   reply.clearFaultLocker = lockerIndex(doc["clear_fault_locker_id"].as<const char*>());
   sessionId(doc["clear_fault_token"], reply.clearFaultToken);
@@ -138,6 +152,12 @@ void post(const Request& request, Reply& result) {
       JsonObject doors = payload["doors"].to<JsonObject>();
       for (uint8_t i = 0; i < LOCK_COUNT; ++i) {
         doors[codes[i]] = job.doors[i] == Door::Closed ? "CLOSED" : job.doors[i] == Door::Open ? "OPEN" : "UNKNOWN";
+      }
+      if (request.commandToken[0]) {
+        payload["command_token"] = request.commandToken;
+        payload["command_kind"] = request.commandKind;
+        payload["command_ok"] = request.commandOk;
+        if (request.calFactor != 0) payload["cal_factor"] = request.calFactor;
       }
       break;
     }

@@ -14,7 +14,9 @@ services:
   mailpit:
     image: axllent/mailpit
   web:
-    build: ..
+    build:
+      context: ..
+      target: test
     environment:
       DATABASE_URL: postgresql+psycopg://postgres:simulator-only@db/phase4_simulator
       ENABLE_DEMO_SEED: 'true'

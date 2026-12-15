@@ -16,6 +16,8 @@ from tests.test_phase2 import checkout_fields, csrf, setup, signed
 @pytest.mark.parametrize('method', ['POST', 'PATCH', 'DELETE'])
 def test_unavailable_cart_line_can_be_removed(app, setup, condition, warning, method):
     student, lecturer, _, component = setup
+    student.rfid_uid = 'AABBCCDD'
+    db.session.commit()
     client = app.test_client()
     signed(client, student)
     identity = component.id

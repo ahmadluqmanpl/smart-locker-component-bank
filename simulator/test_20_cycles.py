@@ -25,7 +25,7 @@ UID = {'staff': '11223344', 'student': 'AABBCCDD'}
 class Portal:
     def __init__(self, role, email):
         self.http = requests.Session()
-        path = '/login/' + role
+        path = '/login'
         self.token(path)
         self.post(path, email=email, password='local-simulator-only')
         self.token({'staff': '/staff', 'student': '/student/cart', 'lecturer': '/lecturer'}[role])

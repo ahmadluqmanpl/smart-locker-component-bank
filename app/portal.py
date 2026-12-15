@@ -1,5 +1,4 @@
 import hashlib
-import os
 import secrets
 import time
 from pathlib import Path
@@ -24,6 +23,7 @@ from app.services import schematic_storage
 from app.services.bays import is_assignable, is_commissioned
 from app.services.presence import display as display_presence, fresh
 from app.services import maintenance
+from app.services import commands
 from app.services.csv_tools import FIELDS, parse_csv, export_csv
 
 bp = Blueprint('portal', __name__)
@@ -56,31 +56,50 @@ def issue_verification(user):
     token = VerificationToken(user_id=user.id, token_hash=hashlib.sha256(secret.encode()).hexdigest(),
         expires_at=now() + timedelta(seconds=int(current_app.config['VERIFICATION_TOKEN_SECONDS'])))
     db.session.add(token)
-    enqueue(f'verify:{token_id}', user.id, 'verification', {'token_id': token_id})
+    payload = {'token_id': token_id, 'role': user.role.value}
+    if user.role == Role.STUDENT:
+        # Only the student verification flow signs in and opens the RFID enrolment prompt.
+        payload['locker'] = current_app.config['ESP32_READER_LOCKER_ID']
+    enqueue(f'verify:{token_id}', user.id, 'verification', payload)
+
+
+def registration_role(email):
+    """Pick the self-registration role from the official email domain.
+
+    Students use @student.utem.edu.my; lecturers use @utem.edu.my. Staff accounts
+    are never self-registered - an existing staff member creates them in Accounts.
+    """
+    email = email.strip().lower()
+    if email.endswith('@student.utem.edu.my'):
+        return Role.STUDENT
+    if email.endswith('@utem.edu.my'):
+        return Role.LECTURER
+    if current_app.config['ENABLE_TEST_LECTURER'] and email == current_app.config['TEST_LECTURER_EMAIL']:
+        return Role.LECTURER
+    return None
 
 
 @bp.route('/register', methods=['GET', 'POST'])
-@bp.route('/register/<entry_role>', methods=['GET', 'POST'])
-def register(entry_role=None):
-    if entry_role is not None and entry_role not in ('student', 'lecturer'):
-        abort(404)
-    title = (entry_role.title() + ' Register') if entry_role else 'Register'
+def register():
     if request.method == 'POST':
-        role = entry_role or request.form.get('role')
-        if role not in ('student', 'lecturer'):
-            abort(403)
         email = request.form.get('email', '').strip().lower()
         identity = request.form.get('institutional_id', '').strip()
         name = request.form.get('full_name', '').strip()
         password = request.form.get('password', '')
+        password_confirm = request.form.get('password_confirm', '')
         consent = request.form.get('consent') == 'yes'
-        fields = dict(email=email, institutional_id=identity, full_name=name, role=role, consent=consent)
-        context = dict(view='register', entry_role=entry_role, sign_in_role=role, fields=fields)
-        if not valid_email(Role(role), email, identity) or not name or len(name) > 160 or not identity or len(identity) > 64:
-            return page(title, **context, form_error='Check your official email, name and matric/staff ID.'), 400
+        fields = dict(email=email, institutional_id=identity, full_name=name, consent=consent)
+        context = dict(view='register', fields=fields)
+        role = registration_role(email)
+        if role is None:
+            return page('Register', **context, form_error='Use your official UTeM email address: @student.utem.edu.my for students or @utem.edu.my for lecturers. Staff accounts are created by component-bank staff.'), 400
+        if not valid_email(role, email, identity) or not name or len(name) > 160 or not identity or len(identity) > 64:
+            return page('Register', **context, form_error='Check your official email, name and matric/staff ID.'), 400
         if not 8 <= len(password) <= 256 or not consent:
-            return page(title, **context, form_error='Consent and a password of 8–256 characters are required.'), 400
-        user = User(full_name=name, institutional_id=identity.upper(), email=email, role=Role(role))
+            return page('Register', **context, form_error='Consent and a password of 8–256 characters are required.'), 400
+        if password != password_confirm:
+            return page('Register', **context, form_error='The passwords do not match. Retype both passwords.'), 400
+        user = User(full_name=name, institutional_id=identity.upper(), email=email, role=role)
         user.set_password(password)
         db.session.add(user)
         try:
@@ -89,44 +108,54 @@ def register(entry_role=None):
             db.session.commit()
         except IntegrityError:
             db.session.rollback()
-            return page(title, **context, form_error='Unable to create an account with those details.'), 409
+            return page('Register', **context, form_error='Unable to create an account with those details.'), 409
         flash('Account created. Check your email to verify before logging in.')
-        return redirect(url_for('portal.login', entry_role=role))
-    return page(title, view='register', entry_role=entry_role)
+        return redirect(url_for('portal.login'))
+    return page('Register', view='register')
+
+
+@bp.get('/register/<entry_role>')
+def register_role(entry_role):
+    """Old role-scoped links share one form; the email address decides the role."""
+    return redirect(url_for('portal.register'))
 
 
 @bp.route('/login', methods=['GET', 'POST'])
-@bp.route('/login/<entry_role>', methods=['GET', 'POST'])
-def login(entry_role=None):
-    if entry_role is not None and entry_role not in ('student', 'lecturer', 'staff'):
-        abort(404)
-    title = (entry_role.title() + ' Login') if entry_role else 'Login'
+def login():
     if request.method == 'POST':
         email = request.form.get('email', '').strip().lower()
         user = db.session.execute(db.select(User).filter_by(email=email)).scalar_one_or_none()
-        if not user or not user.check_password(request.form.get('password', '')) or not eligible(user) or (entry_role and user.role.value != entry_role):
-            return page(title, view='login', entry_role=entry_role, fields={'email': email},
+        if not user or not user.check_password(request.form.get('password', '')) or not eligible(user):
+            return page('Login', view='login', fields={'email': email},
                         form_error='Invalid credentials or account not verified/eligible.'), 400
         session.clear()
         session['user_id'] = user.id
+        if user.role == Role.STAFF and not user.rfid_uid:
+            # The staff portal shows a prompt to link a staff card.
+            session['rfid_prompt'] = True
         return redirect(url_for('portal.home'))
-    return page(title, view='login', entry_role=entry_role)
+    return page('Login', view='login')
 
 
-@bp.post('/logout')
-def logout():
-    session.clear()
+@bp.get('/login/<entry_role>')
+def login_role(entry_role):
+    """Old role-scoped login links: the account's email decides the role."""
     return redirect(url_for('portal.login'))
 
 
-def recovery_entry_role():
-    role = request.args.get('role')
-    return role if role in ('student', 'lecturer', 'staff') else None
+@bp.route('/logout', methods=['GET', 'POST'], strict_slashes=False)
+def logout():
+    """GET asks for confirmation; the session is cleared only by a CSRF-protected POST."""
+    if request.method == 'POST':
+        session.clear()
+        flash('You have been logged out.')
+        return redirect(url_for('portal.login'))
+    return page('Log out', view='logout')
 
 
 @bp.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
-    context = dict(view='forgot', entry_role=recovery_entry_role())
+    context = dict(view='forgot')
     if request.method == 'POST':
         email = request.form.get('email', '').strip().lower()
         if not valid_email(Role.STAFF, email):
@@ -166,7 +195,7 @@ def token_is_current(token):
 
 def unusable_token(view):
     db.session.rollback()
-    return page('Link unavailable', view=view, entry_role=recovery_entry_role(), token_unavailable=True,
+    return page('Link unavailable', view=view, token_unavailable=True,
                 form_error='This link is invalid, expired, or already used.'), 400
 
 
@@ -186,7 +215,7 @@ def reset_password(token_id, secret):
         user = db.session.get(User, token.user_id)
     if not token_is_current(token) or not eligible(user):
         return unusable_token('reset')
-    context = dict(view='reset', entry_role=user.role.value)
+    context = dict(view='reset')
     if request.method == 'POST':
         try:
             password = new_password()
@@ -199,19 +228,26 @@ def reset_password(token_id, secret):
         db.session.commit()
         session.clear()
         flash('Password updated. Log in with your new password.')
-        return redirect(url_for('portal.login', entry_role=context['entry_role']))
+        return redirect(url_for('portal.login'))
     return page('Reset password', **context)
+
+
+@bp.get('/account')
+@roles(Role.STUDENT, Role.LECTURER, Role.STAFF)
+def account():
+    enrollment = None
+    if g.user.role == Role.STUDENT:
+        from app.services.rfid_enrollment import student_operation
+        enrollment, status = student_operation(g.user, 'status')
+        if status != 200:
+            enrollment = None
+    return page('Account', view='account', enrollment=enrollment)
 
 
 @bp.route('/account/password', methods=['GET', 'POST'])
 @roles(Role.STUDENT, Role.LECTURER, Role.STAFF)
 def password_change():
-    return_endpoint, return_label = {
-        Role.STUDENT: ('portal.catalogue', 'Back to catalogue'),
-        Role.LECTURER: ('portal.lecturer', 'Back to requests'),
-        Role.STAFF: ('portal.staff', 'Back to staff operations'),
-    }[g.user.role]
-    return_url = url_for(return_endpoint)
+    return_url, return_label = url_for('portal.account'), 'Back to Account'
     context = dict(view='password', return_url=return_url, return_label=return_label)
     if request.method == 'POST':
         user = locked(User, g.user.id)
@@ -247,20 +283,27 @@ def verify(token_id, secret):
     if not token_is_current(token) or not user or not user.is_active or user.email_verified_at:
         return unusable_token('verify')
     if request.method != 'POST':
-        return page('Confirm email verification', view='verify', entry_role=user.role.value)
+        return page('Confirm email verification', view='verify')
     consumed = now()
     db.session.execute(db.update(VerificationToken).where(
         VerificationToken.user_id == token.user_id, VerificationToken.used_at.is_(None)
     ).values(used_at=consumed))
     user.email_verified_at = consumed
     db.session.commit()
+    if user.role == Role.STUDENT:
+        # Students continue straight to card enrolment: the verification link is
+        # single-use and proves mailbox ownership, so a session is safe here.
+        session.clear()
+        session['user_id'] = user.id
+        flash('Email verified. Last step: tap your card at the locker reader.')
+        return redirect(url_for('portal.student_rfid', enroll=1))
     flash('Email verified. You may now log in.')
-    return redirect(url_for('portal.login', entry_role=user.role.value))
+    return redirect(url_for('portal.login'))
 
 
 @bp.route('/verification/resend', methods=['GET', 'POST'])
 def resend():
-    context = dict(view='resend', entry_role=recovery_entry_role())
+    context = dict(view='resend')
     if request.method == 'POST':
         email = request.form.get('email', '').strip().lower()
         if not valid_email(Role.STAFF, email):
@@ -280,7 +323,7 @@ def resend():
 @bp.get('/')
 def home():
     if not eligible(g.user):
-        return page('Choose your portal', view='landing')
+        return redirect(url_for('portal.login'))
     return redirect(url_for('portal.' + {'student': 'catalogue', 'lecturer': 'lecturer', 'staff': 'staff'}[g.user.role.value]))
 
 
@@ -303,8 +346,15 @@ def catalogue():
     session['catalogue_context'] = dict(filters, **({'page': pagination.page} if pagination.page > 1 else {}))
     categories = db.session.execute(db.select(Component.category).distinct().order_by(Component.category)).scalars().all()
     subcategories = db.session.execute(db.select(Component.subcategory).distinct().order_by(Component.subcategory)).scalars().all()
+    ready_pickups = db.session.execute(
+        db.select(ComponentRequest, Locker.code)
+        .join(LockerAssignment, LockerAssignment.request_id == ComponentRequest.id)
+        .join(Locker, Locker.id == LockerAssignment.locker_id)
+        .where(ComponentRequest.student_id == g.user.id,
+               ComponentRequest.status == RequestStatus.READY_FOR_COLLECTION,
+               LockerAssignment.released_at.is_(None))).all()
     return page('Component catalogue', view='catalogue', pagination=pagination, pagination_filters=filters,
-                categories=categories, subcategories=subcategories)
+                categories=categories, subcategories=subcategories, ready_pickups=ready_pickups)
 
 
 @bp.route('/student/cart', methods=['GET', 'POST'])
@@ -401,6 +451,9 @@ def submit():
                   lecturer_id=lecturer if len(lecturer) <= 10 else '')
     if len(token) != 64 or any(char not in '0123456789abcdef' for char in token):
         return cart_page(checkout_values=values, checkout_error='Refresh the cart before submitting.'), 400
+    if not g.user.rfid_uid:
+        return cart_page(checkout_values=values,
+                         checkout_error='Register your RFID card before submitting a request.'), 400
 
     try:
         # Check before reading the upload, then recheck under the transaction lock.
@@ -454,7 +507,8 @@ def student_rfid():
     enrollment, status = student_operation(g.user, 'status')
     if status != 200:
         abort(status)
-    response = Response(page('RFID Card', view='student_rfid', enrollment=enrollment))
+    response = Response(page('RFID Card', view='student_rfid', enrollment=enrollment,
+                             enroll=request.args.get('enroll') == '1'))
     response.cache_control.no_store = True
     return response
 
@@ -468,19 +522,22 @@ def student_rfid_response(operation, session_id=None):
 
 
 @bp.post('/student/rfid/status')
-@roles(Role.STUDENT)
+@bp.post('/staff/rfid/status')
+@roles(Role.STUDENT, Role.STAFF)
 def student_rfid_status():
     return student_rfid_response('status')
 
 
 @bp.post('/student/rfid/start')
-@roles(Role.STUDENT)
+@bp.post('/staff/rfid/start')
+@roles(Role.STUDENT, Role.STAFF)
 def student_rfid_start():
     return student_rfid_response('start')
 
 
 @bp.post('/student/rfid/cancel')
-@roles(Role.STUDENT)
+@bp.post('/staff/rfid/cancel')
+@roles(Role.STUDENT, Role.STAFF)
 def student_rfid_cancel():
     data = request.get_json(silent=True)
     session_id = data.get('session_id') if isinstance(data, dict) else None
@@ -495,7 +552,12 @@ def student_requests():
     rows = db.session.execute(db.select(ComponentRequest, User.full_name)
         .join(User, ComponentRequest.lecturer_id == User.id)
         .where(ComponentRequest.student_id == g.user.id).order_by(ComponentRequest.id.desc())).all()
-    return page('My requests', view='requests', rows=rows, counterpart='Lecturer')
+    locker_codes = dict(db.session.execute(
+        db.select(LockerAssignment.request_id, Locker.code)
+        .join(Locker, Locker.id == LockerAssignment.locker_id)
+        .where(LockerAssignment.released_at.is_(None),
+               LockerAssignment.request_id.in_([order.id for order, _ in rows]))).all())
+    return page('My requests', view='requests', rows=rows, counterpart='Lecturer', locker_codes=locker_codes)
 
 
 def request_list_navigation(order):
@@ -651,6 +713,13 @@ def live_lockers(lockers):
     device = display_presence(presence, clock)
     command = db.session.get(LockerFaultClearance, presence.device_id) if presence else None
     active = maintenance.active_bays()
+    live_sessions = {}
+    for row in db.session.execute(db.select(AccessSession).where(
+            AccessSession.state.in_((AccessState.AUTHORIZED, AccessState.OPENED)))).scalars():
+        deadline = row.authorization_deadline
+        deadline = deadline.replace(tzinfo=timezone.utc) if deadline.tzinfo is None else deadline
+        live_sessions[row.locker_id] = '{} · {} · {}s left'.format(
+            row.purpose.value, row.state.value.lower(), max(0, int((deadline - clock).total_seconds())))
     reservations = dict(db.session.execute(db.select(LockerAssignment.locker_id, LockerAssignment.id)
         .where(LockerAssignment.released_at.is_(None))).all())
     cards = []
@@ -665,13 +734,25 @@ def live_lockers(lockers):
             door_label=DOOR_STATE_LABELS[door],
             lock_label={DoorState.CLOSED: 'Locked', DoorState.OPEN: 'Unlocked'}.get(observed if commissioned else None, 'Unknown'),
             inspection_fault=locker.inspection_fault, weight_warning=locker.weight_warning,
+            session_label=live_sessions.get(locker.id, 'No active session'),
             reset_url=url_for('portal.reset_bay', identity=reset_id, tab='lockers') if reset_id else None,
             clear_url=url_for('portal.clear_bay_fault', identity=locker.id)
                 if (locker.inspection_fault and device['fault'] is False and device['halted'] is False
                     and locker.id not in active and maintenance.recently_locked(presence, locker, clock)) else None,
             controller_clear_url=url_for('portal.request_controller_clearance', identity=locker.id)
                 if maintenance.can_queue(presence, locker, command, active, clock) else None,
-            controller_clear_pending=bool(maintenance.current(command, clock) and command.locker_id == locker.id)))
+            controller_clear_pending=bool(maintenance.current(command, clock) and command.locker_id == locker.id),
+            weight_check_enabled=locker.weight_check_enabled,
+            weight_check_label='ON' if locker.weight_check_enabled else 'OFF',
+            weight_check_url=url_for('portal.weight_check', identity=locker.id),
+            open_url=url_for('portal.open_bay', identity=locker.id),
+            tare_url=url_for('portal.weight_tare', identity=locker.id),
+            calibrate_url=url_for('portal.weight_calibrate', identity=locker.id),
+            cal_factor=locker.cal_factor,
+            command_pending=(presence is not None and commands.outstanding(presence.device_id, clock) is not None),
+            command_ready=(commissioned and device['online'] and device['fault'] is False
+                           and device['halted'] is False and locker.id not in active
+                           and maintenance.recently_locked(presence, locker, clock))))
     return dict(device=device, lockers=cards)
 
 
@@ -716,7 +797,8 @@ def staff():
         packing=db.session.execute(db.select(ComponentRequest, LockerAssignment, Locker)
             .outerjoin(LockerAssignment, (LockerAssignment.request_id == ComponentRequest.id) & LockerAssignment.released_at.is_(None))
             .outerjoin(Locker, Locker.id == LockerAssignment.locker_id)
-            .where(ComponentRequest.status == RequestStatus.APPROVED_PENDING_PACKING)
+            .where(ComponentRequest.status.in_((RequestStatus.APPROVED_PENDING_PACKING,
+                                                RequestStatus.LOADING_IN_PROGRESS)))
             .order_by(ComponentRequest.id)).all() if tab == 'packing' else [],
         recoveries=db.session.execute(db.select(ComponentRequest, LockerAssignment, Locker)
             .join(LockerAssignment, LockerAssignment.request_id == ComponentRequest.id)
@@ -771,6 +853,75 @@ def request_controller_clearance(identity):
     maintenance.queue(g.user, current_app.config['ESP32_DEVICE_ID'], locker, now())
     db.session.commit()
     flash(f'Controller clearance requested for {locker.code}. Wait for a clean report; if it stays faulted, reconcile the controller before trying again.')
+    return redirect(url_for('portal.staff', tab='lockers'))
+
+
+@bp.post('/staff/lockers/<int:identity>/open')
+@roles(Role.STAFF)
+def open_bay(identity):
+    from flask import current_app
+    locker = locked(Locker, identity)
+    if locker is None:
+        abort(404)
+    try:
+        commands.queue_open(g.user, current_app.config['ESP32_DEVICE_ID'], locker, now())
+        db.session.commit()
+        flash(f'Open command queued for {locker.code}. The controller unlocks within one heartbeat.')
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc))
+    return redirect(url_for('portal.staff', tab='lockers'))
+
+
+@bp.post('/staff/lockers/<int:identity>/tare')
+@roles(Role.STAFF)
+def weight_tare(identity):
+    from flask import current_app
+    locker = locked(Locker, identity)
+    if locker is None:
+        abort(404)
+    try:
+        commands.queue_tare(g.user, current_app.config['ESP32_DEVICE_ID'], locker, now())
+        db.session.commit()
+        flash(f'Tare queued for {locker.code}. Keep the platform empty until the controller confirms.')
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc))
+    return redirect(url_for('portal.staff', tab='lockers'))
+
+
+@bp.post('/staff/lockers/<int:identity>/calibrate')
+@roles(Role.STAFF)
+def weight_calibrate(identity):
+    from flask import current_app
+    locker = locked(Locker, identity)
+    if locker is None:
+        abort(404)
+    try:
+        grams = float(request.form.get('grams', ''))
+    except (TypeError, ValueError):
+        raise ValueError('Enter the known mass in grams.')
+    try:
+        commands.queue_calibrate(g.user, current_app.config['ESP32_DEVICE_ID'], locker, now(), grams)
+        db.session.commit()
+        flash(f'Calibration queued for {locker.code} with {grams:g} g. Keep the mass on the platform.')
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc))
+    return redirect(url_for('portal.staff', tab='lockers'))
+
+
+@bp.post('/staff/lockers/<int:identity>/weight-check')
+@roles(Role.STAFF)
+def weight_check(identity):
+    locker = locked(Locker, identity)
+    if locker is None:
+        abort(404)
+    locker.weight_check_enabled = not locker.weight_check_enabled
+    audit(g.user, 'WEIGHT_CHECK_TOGGLED', 'locker', locker.code, enabled=locker.weight_check_enabled)
+    db.session.commit()
+    flash(f'Weight check for {locker.code} is now {("on" if locker.weight_check_enabled else "off")}. '
+          'The controller applies it on its next heartbeat.')
     return redirect(url_for('portal.staff', tab='lockers'))
 
 
@@ -959,44 +1110,63 @@ def accounts():
 @bp.post('/staff/accounts/<int:user_id>/rfid')
 @roles(Role.STAFF)
 def account_rfid(user_id):
-    from app.services.rfid import is_uid_conflict, normalize_uid, uid_owner
-
+    """Remove an account's card. Linking/replacing is tap-only (account_rfid_start)."""
     user = locked(User, user_id)
     if user is None:
         abort(404)
     if user.role not in (Role.STUDENT, Role.STAFF):
         raise ValueError('RFID cards can only be managed for students and staff.')
-
-    action = request.form.get('action')
-    if action not in ('bind', 'replace', 'remove'):
-        raise ValueError('Choose an RFID action.')
-    if bool(user.rfid_uid) != (action != 'bind'):
+    if request.form.get('action') != 'remove':
+        raise ValueError('Link or replace a card by tap at the reader.')
+    if not user.rfid_uid:
         abort(409, description='The card registration has changed. Refresh Accounts and try again.')
-
-    uid = None
-    duplicate_message = 'This RFID card is already registered to another account.'
-    if action != 'remove':
-        uid = normalize_uid(request.form.get('rfid_uid', '').strip())
-        if uid is None:
-            raise ValueError('Enter a valid RFID UID (8, 14, or 20 hexadecimal characters).')
-        owner = uid_owner(uid)
-        if owner is not None and owner.id != user.id:
-            abort(409, description=duplicate_message)
-
-    user.rfid_uid = uid
-    audit(g.user, f'ACCOUNT_RFID_{action.upper()}', 'user', user.id)
+    user.rfid_uid = None
+    audit(g.user, 'ACCOUNT_RFID_REMOVE', 'user', user.id)
     role, name = user.role.value, user.full_name
     q = request.form.get('q', '').strip()[:200]
-    try:
-        db.session.commit()
-    except IntegrityError as exc:
-        db.session.rollback()
-        if is_uid_conflict(exc):
-            abort(409, description=duplicate_message)
-        raise
-    past_tense = {'bind': 'registered', 'replace': 'replaced', 'remove': 'removed'}
-    flash(f'RFID card {past_tense[action]} for {name}.')
+    db.session.commit()
+    flash(f'RFID card removed for {name}.')
     return redirect(url_for('portal.accounts', role=role, **({'q': q} if q else {})))
+
+
+def account_rfid_response(user_id, operation, session_id=None):
+    from app.services.rfid_enrollment import staff_operation
+    user = db.session.get(User, user_id)
+    if user is None:
+        abort(404)
+    data, status = staff_operation(g.user, user, operation, session_id)
+    response = jsonify(data)
+    response.cache_control.no_store = True
+    return response, status
+
+
+@bp.post('/staff/accounts/<int:user_id>/rfid/start')
+@roles(Role.STAFF)
+def account_rfid_start(user_id):
+    return account_rfid_response(user_id, 'start')
+
+
+@bp.post('/staff/accounts/<int:user_id>/rfid/status')
+@roles(Role.STAFF)
+def account_rfid_status(user_id):
+    return account_rfid_response(user_id, 'status')
+
+
+@bp.post('/staff/accounts/<int:user_id>/rfid/cancel')
+@roles(Role.STAFF)
+def account_rfid_cancel(user_id):
+    data = request.get_json(silent=True)
+    session_id = data.get('session_id') if isinstance(data, dict) else None
+    if type(session_id) is not int or session_id < 1:
+        return jsonify(message='A valid registration session is required.'), 400
+    return account_rfid_response(user_id, 'cancel', session_id)
+
+
+@bp.post('/staff/rfid/dismiss')
+@roles(Role.STAFF)
+def staff_rfid_dismiss():
+    session.pop('rfid_prompt', None)
+    return redirect(url_for('portal.home'))
 
 
 def init_portal(app):
@@ -1007,15 +1177,17 @@ def init_portal(app):
             ('ftkek', 'ftkek-logo.png'), ('utem', 'utem-logo-clean.png'))
             if (image_dir / filename).is_file()}
         pending = packing = 0
+        rfid_prompt = False
         if eligible(g.get('user')):
             if g.user.role == Role.LECTURER:
                 pending = pending_approval_count()
             elif g.user.role == Role.STAFF:
-                packing = db.session.scalar(db.select(db.func.count()).select_from(ComponentRequest).filter_by(status=RequestStatus.APPROVED_PENDING_PACKING))
-        return dict(logos=logos, pending_count=pending, packing_count=packing)
-
-    for key, default in [('VERIFICATION_TOKEN_SECONDS', '3600'), ('VERIFICATION_RESEND_SECONDS', '60'), ('APP_BASE_URL', 'http://localhost:5000')]:
-        app.config.setdefault(key, os.getenv(key, default))
+                packing = db.session.scalar(db.select(db.func.count()).select_from(ComponentRequest).filter(
+                    ComponentRequest.status.in_((RequestStatus.APPROVED_PENDING_PACKING,
+                                                 RequestStatus.LOADING_IN_PROGRESS))))
+                # Shown after a staff login when the account has no card linked yet.
+                rfid_prompt = not g.user.rfid_uid and bool(session.get('rfid_prompt'))
+        return dict(logos=logos, pending_count=pending, packing_count=packing, rfid_prompt=rfid_prompt)
 
     @app.before_request
     def checkout_body_limit():
@@ -1043,7 +1215,7 @@ def init_portal(app):
                 bucket = attempts[key]
                 while bucket and bucket[0] < clock - 60:
                     bucket.popleft()
-                if len(bucket) >= int(os.getenv('AUTH_RATE_LIMIT', '10/minute').split('/')[0]):
+                if len(bucket) >= int(current_app.config['AUTH_RATE_LIMIT']):
                     abort(429)
                 bucket.append(clock)
                 if len(attempts) > 10000:

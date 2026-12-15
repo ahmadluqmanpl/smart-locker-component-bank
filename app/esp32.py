@@ -2,6 +2,7 @@
 import hashlib
 import hmac
 import json
+import math
 import threading
 import time
 from uuid import UUID
@@ -10,7 +11,7 @@ from sqlalchemy import text
 from werkzeug.exceptions import HTTPException
 from app.extensions import db
 from app.models import *
-from app.services import hardware, maintenance, rfid, rfid_enrollment
+from app.services import commands, hardware, maintenance, rfid, rfid_enrollment
 
 bp = Blueprint('esp32', __name__, url_prefix='/api/esp32')
 
@@ -101,7 +102,8 @@ def normalize_uid(uid):
 def validate(payload, endpoint):
     fields = {'event_id', 'device_id'} | {'rfid-scan': {'uid'}, 'door-event': {'access_session_id', 'locker_id', 'state', 'sequence'}, 'status': {'boot', 'doors'}}[endpoint]
     optional = {'fault', 'halted', 'maintenance_cleared_uid', 'maintenance_clearance_id', 'weight_warning',
-                'offline_maintenance_receipts', 'maintenance_access_id'} if endpoint == 'status' else (
+                'offline_maintenance_receipts', 'maintenance_access_id', 'command_token', 'command_kind',
+                'command_ok', 'cal_factor'} if endpoint == 'status' else (
                      {'locker_id'} if endpoint == 'rfid-scan' else set())
     if not isinstance(payload, dict) or not fields <= payload.keys() <= fields | optional:
         raise ValueError()
@@ -141,6 +143,17 @@ def validate(payload, endpoint):
                     or receipt['state'] not in ('UNKNOWN', *(state.value for state in LockerState))):
                 raise ValueError()
             seen.add(receipt['receipt_id'])
+        if 'command_token' in payload:
+            payload['command_token'] = str(uuid(payload['command_token']))
+        if 'command_kind' in payload and payload['command_kind'] not in commands.KINDS:
+            raise ValueError()
+        if 'command_ok' in payload and type(payload['command_ok']) is not bool:
+            raise ValueError()
+        if 'cal_factor' in payload:
+            # Signed counts per gram are valid: some load-cell wirings invert the counts.
+            factor = payload['cal_factor']
+            if type(factor) not in (int, float) or not math.isfinite(factor) or factor == 0:
+                raise ValueError()
 
 
 @bp.post('/<endpoint>')
@@ -188,9 +201,11 @@ def dispatch(endpoint):
     except APIError as exc:
         result = dict(ok=False, error=dict(code=exc.code, message='Device request could not be processed', retryable=False))
         status = exc.status
-    # Controller commands are single-delivery; keep them out of the replay cache.
+    # Controller commands are single-delivery; keep them out of the replay cache so a
+    # retried status event can never re-serve an unlock long after it expired.
     replay = {key: value for key, value in result.items()
-              if key not in ('clear_fault_token', 'clear_fault_locker_id', 'staff_uids')}
+              if key not in ('clear_fault_token', 'clear_fault_locker_id', 'staff_uids',
+                             'command_token', 'command_kind', 'command_locker_id', 'command_grams')}
     db.session.add(DeviceEvent(id=identity, device_id=payload['device_id'], endpoint=endpoint,
         payload_fingerprint=fingerprint, response=replay, response_status=status))
     db.session.commit()
@@ -215,10 +230,12 @@ def record_maintenance(device_id, identity, actor, state, mode, clock, **details
 def staff_scan(payload, actor, clock, window, unlock):
     locker = db.session.scalar(db.select(Locker).filter_by(code=BENCH_BAY).with_for_update())
     device = db.session.get(DevicePresence, payload['device_id'])
-    if (not locker or BENCH_BAY not in current_app.config['COMMISSIONED_LOCKERS']
-            or locker.inspection_fault or locker.door_state != DoorState.CLOSED
-            or (device and (device.fault or device.halted))):
-        return hardware.denied()
+    if not locker or BENCH_BAY not in current_app.config['COMMISSIONED_LOCKERS']:
+        return hardware.denied('NOT_COMMISSIONED')
+    if (locker.inspection_fault or (device and (device.fault or device.halted))):
+        return hardware.denied('LOCKER_FAULT')
+    if locker.door_state != DoorState.CLOSED:
+        return hardware.denied('DOOR_NOT_CLOSED')
     assignment = db.session.scalar(db.select(LockerAssignment).filter_by(locker_id=locker.id, released_at=None))
     if (locker.state == LockerState.RESERVED_FOR_LOADING and assignment
             and assignment.assigned_staff_id == actor.id):
@@ -229,7 +246,7 @@ def staff_scan(payload, actor, clock, window, unlock):
         if assigned['decision'] == 'ALLOW':
             return assigned
     if locker.id in maintenance.active_bays():
-        return hardware.denied()
+        return hardware.denied('BAY_BUSY')
     details = {}
     if (locker.state == LockerState.OCCUPIED_EXPIRED and assignment and assignment.assigned_staff_id == actor.id
             and not assignment.clearance_confirmed_at and hardware.clearance_requested(assignment)):
@@ -301,6 +318,7 @@ def process(endpoint, payload, clock):
             raise APIError(409, 'SESSION_LOCKER_MISMATCH')
         return hardware.door(session, db.session.get(LockerAssignment, session.assignment_id), payload['state'], payload['sequence'], clock)
     acknowledged = offline_receipts(payload, clock)
+    commands.acknowledge(payload, clock)
     contexts, observed = [], []
     for code, state in sorted(payload['doors'].items()):
         locker = db.session.execute(db.select(Locker).filter_by(code=code).with_for_update()).scalar_one_or_none()
@@ -317,14 +335,25 @@ def process(endpoint, payload, clock):
         locker.observed_door_state, locker.observed_at = DoorState(state), clock
         if uncertain:
             locker.inspection_fault = True
+        elif (state == 'CLOSED' and not sessions and locker.inspection_fault
+              and payload.get('fault') is False and payload.get('halted') is False):
+            # Secured with nothing outstanding: release the latch so a finished cycle
+            # does not keep the bay blocked until a staff visit. Only an explicit
+            # healthy report (both flags present and false) can certify its own clearance.
+            db.session.add(AuditEvent(device_id=payload['device_id'], action='LOCKER_INSPECTION_AUTO_CLEARED',
+                entity_type='locker', entity_reference=code, details={'observed': state}))
+            locker.inspection_fault = False
         locker.door_state = DoorState.UNKNOWN if locker.inspection_fault else DoorState(state)
         locker.last_event_at = clock
-        contexts.append(dict(locker_id=code, bay_state=locker.state.value, inspection_required=uncertain, sessions=[dict(access_session_id=str(s.id), state=s.state.value, purpose=s.purpose.value) for s in sessions]))
+        contexts.append(dict(locker_id=code, bay_state=locker.state.value, inspection_required=uncertain,
+            weight_check_enabled=locker.weight_check_enabled,
+            sessions=[dict(access_session_id=str(s.id), state=s.state.value, purpose=s.purpose.value) for s in sessions]))
         observed.append((locker, state, sessions))
     staff = maintenance.staff_cards()
     result = with_staff_uids(dict(ok=True, lockers=contexts, server_time=clock.isoformat()), staff)
     maintenance.acknowledge_physical(payload, result, observed, staff, clock)
     maintenance.update_command(payload, result, observed, clock)
+    commands.deliver(payload, result, clock)
     bench, snapshot = next((locker, snapshot) for (locker, _, _), snapshot in zip(observed, contexts)
         if locker.code == BENCH_BAY)
     result['acknowledged_maintenance_receipts'] = acknowledged

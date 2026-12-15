@@ -64,7 +64,8 @@ def test_stock_constraint(app):
 def test_health(app):
     response = app.test_client().get("/health")
     assert response.status_code == 200
-    assert response.json == {"status": "ok", "database": "ready"}
+    from app.version import __version__
+    assert response.json == {"status": "ok", "database": "ready", "version": __version__}
 
 
 def test_no_demo_accounts_by_default(app):

@@ -191,14 +191,6 @@
 .staff-work .data-table .adjustment input[type='number'] { inline-size: 7rem; }
 .staff-work .data-table .adjustment input[name='reason'] { inline-size: 10rem; }
 
-.staff-work .data-rfid-form {
-  margin-block: 8px;
-}
-
-.staff-work .data-rfid-form input[name='rfid_uid'] {
-  inline-size: 12rem;
-}
-
 .data-badge-group {
   display: flex;
   flex-wrap: wrap;

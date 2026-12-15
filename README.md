@@ -11,10 +11,11 @@ Students browse available lab components, upload their circuit schematic at chec
 ## Key Features
 
 - **Role-Based Web Portals (Student, Lecturer, Staff):** Clean, mobile-first interface with Light and Dark themes, keyboard accessibility, and no-JavaScript form fallbacks.
-- **Self-Service Student RFID Registration:** Verified students without a linked card can open a 60-second registration window from the **RFID Card** page and tap their card at `L01` to bind it automatically without unlocking the door. Staff handle card replacements and removals.
+- **Self-Service Student RFID Registration:** Verified students without a linked card can open a 60-second registration window from the **RFID Card** page and tap their card at `L01` to bind it automatically without unlocking the door. A student who has just verified their email is signed in and sent straight to that page, and the verification email tells them to find locker `L01` first. Staff handle card replacements and removals.
 - **Mandatory Schematic Upload & Review:** Checkout requires one circuit schematic (`PDF`, `PNG`, `JPEG`, or `WebP`, up to 10 MiB). Files are validated by content signature, saved in a private Docker volume outside `static/`, and accessible only to the owning student, assigned lecturer, and eligible staff.
 - **Sequenced Door-Cycle Verification:** The ESP32 controller tracks physical lock feedback (`OPEN` sequence 1 followed by `CLOSED` sequence 2). A completed door cycle, rather than a card tap alone, advances loading and student collection.
-- **Anytime Staff Maintenance & Fault Clearance:** Eligible staff cards can open a healthy, locked `L01` for maintenance (online or offline with NVS audit receipts) without modifying active orders or stock. Unauthorized unlocks trigger an inspection fault that requires staff clearance.
+- **Anytime Staff Maintenance & Fault Clearance:** Eligible staff cards can open a healthy, locked `L01` for maintenance (online or offline with NVS audit receipts) without modifying active orders or stock. Unauthorized unlocks latch an inspection fault; securing the bay releases it once the controller reports healthy and closed, and every breach stays in the audit log.
+- **Portal Fallback & Load-Cell Controls (Staff):** When a staff card or the RFID reader cannot be used, **Live Lockers** can queue a one-time **Open bay** unlock (audited, 5-second pulse, delivered on the next heartbeat). It runs the same staff-maintenance cycle as a card tap (no session, no breach, no countdown). The same card toggles the advisory weight check per bay and runs a two-step load-cell calibration (tare, then apply a known mass) stored on the controller in NVS. Load-cell settings never affect unlock, fault or breach logic.
 - **Multi-Bay Ready Architecture:** The backend supports four bays (`L01` to `L04`). On the single-bay bench, only `L01` is commissioned by default while `L02` to `L04` stay blocked from assignment until physical hardware is wired.
 
 ---
@@ -143,11 +144,23 @@ docker compose up -d --wait web
 
 ```sh
 # Standard unit & application suite
-docker compose run --rm web python -m pytest -v
+docker compose run --rm test python -m pytest -v
 
 # PostgreSQL concurrency & integration suite (disposable test stack only)
-docker compose run --rm -e RUN_PG_CONCURRENCY_TESTS=true web python -m pytest -v -m postgres tests/integration/postgres
+docker compose run --rm -e RUN_PG_CONCURRENCY_TESTS=true test python -m pytest -v -m postgres tests/integration/postgres
 ```
+
+**Continuous integration:** two GitHub Actions workflows run on every push and pull request (both can be started manually with *Run workflow*).
+
+[`.github/workflows/tests.yml`](.github/workflows/tests.yml):
+
+| Job | What it does |
+| --- | --- |
+| `unit` | installs `requirements-dev.txt`, byte-compiles the sources, runs the SQLite suite |
+| `postgres` | starts `postgres:17-alpine`, applies every migration to an empty database, then runs the concurrency suite |
+| `image` | builds the `runtime` Docker target and asserts that `pytest` is **not** importable in it |
+
+[`.github/workflows/firmware.yml`](.github/workflows/firmware.yml) runs only when `firmware/**` (or the workflow file) changes: installs Arduino CLI, ESP32 core 3.3.12 and the four libraries, copies `config.example.h` to `config.h`, and compiles `firmware/esp32_locker` plus `firmware/calibrate_load`. It caches the core, the libraries and arduino-cli's build cache (`~/.cache/arduino`), so warm builds take about 30 s per sketch instead of a multi-minute cold compile.
 
 ---
 
@@ -159,6 +172,25 @@ For detailed step-by-step instructions, see **[docs/deployment.md](docs/deployme
 - Production HTTPS reverse proxy setup and non-demo first-staff account provisioning
 - ESP32 pin wiring, `config.h` setup, `arduino-cli` flashing (`FlashMode=dio,FlashFreq=40`), and HX711 calibration
 - Paired database + schematic backup/restore and the hardware bench commissioning checklist
+
+---
+
+## Versioning
+
+The repository-root [`VERSION`](VERSION) file is the single source of truth for the application version (currently `1.1.0`). `app/version.py` reads it, the page footer shows `v1.1.0`, and `GET /health` includes it:
+
+```json
+{"status": "ok", "database": "ready", "version": "1.1.0"}
+```
+
+To cut a release:
+
+1. Bump `VERSION` (semantic versioning: `MAJOR.MINOR.PATCH`).
+2. Add the matching `## [x.y.z] - YYYY-MM-DD` entry to [`CHANGELOG.md`](CHANGELOG.md).
+3. Commit both, then tag the commit: `git tag -a vx.y.z -m "vx.y.z"`.
+4. Push the branch and tags: `git push && git push --tags`.
+
+The controller firmware carries its own `FIRMWARE_VERSION` in `firmware/esp32_locker/version.h`; it is printed at boot and shown in the serial `p` output. Release history lives in [`CHANGELOG.md`](CHANGELOG.md).
 
 ---
 

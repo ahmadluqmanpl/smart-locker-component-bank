@@ -4,12 +4,21 @@
 {% if view == 'student_rfid' %}
 <link rel="stylesheet" href="{{ url_for('static', filename='student-rfid.css') }}">
 <script defer src="{{ url_for('static', filename='student-rfid.js') }}"></script>
+{% elif view == 'account' %}
+<link rel="stylesheet" href="{{ url_for('static', filename='account.css') }}">
 {% elif view == 'cart' %}
 <script defer src="{{ url_for('static', filename='student-cart.js') }}"></script>
+<script defer src="{{ url_for('static', filename='checkout-rfid.js') }}"></script>
+{% elif view == 'accounts' %}
+<script defer src="{{ url_for('static', filename='accounts-rfid.js') }}"></script>
+{% elif view == 'register' %}
+<script defer src="{{ url_for('static', filename='auth-register.js') }}"></script>
+{% elif view == 'catalogue' %}
+<script defer src="{{ url_for('static', filename='catalogue-filters.js') }}"></script>
 {% endif %}
 {% endblock %}
 {% block content %}
-{% set pages = {'landing':'landing','catalogue':'catalogue','cart':'student-cart','student_rfid':'student-rfid','login':'auth','register':'auth','resend':'auth','verify':'auth','forgot':'password','reset':'password','password':'password','error':'error','requests':'requests','detail':'request-detail','receipt':'request-receipt','staff':'staff','component':'component','import':'import','accounts':'accounts'} %}
+{% set pages = {'catalogue':'catalogue','cart':'student-cart','student_rfid':'student-rfid','account':'account','login':'auth','register':'auth','resend':'auth','verify':'auth','forgot':'password','reset':'password','password':'password','error':'error','requests':'requests','detail':'request-detail','receipt':'request-receipt','staff':'staff','component':'component','import':'import','accounts':'accounts','logout':'logout'} %}
 {% include 'pages/' ~ pages[view] ~ '.html' %}
 {% include 'pages/pagination.html' %}
 {% endblock %}
